@@ -47,6 +47,12 @@ export function initSettings(app: App) {
     $('settings-brain-meta').innerHTML =
       `RSI 大脑：微观 ${m.microUpdates} 次更新 / ${m.microSteps.toLocaleString()} 决策步 · 宏观 ${m.macroUpdates} 次更新 · 冠军策略 v${m.championVersion}` +
       ` · 微网络参数 ${app.brain.microNet.paramCount.toLocaleString()} · 宏网络参数 ${app.brain.macroNet.paramCount.toLocaleString()}`;
+    const menuInfo = document.getElementById('menu-brain-info');
+    if (menuInfo) {
+      menuInfo.textContent = m.microSteps > 0
+        ? `RSI 策略 v${m.championVersion} · ${m.microUpdates} 次更新 · ${m.microSteps.toLocaleString()} 决策步`
+        : 'RSI 策略：全新初始化（训练中心可训练）';
+    }
   };
   app.ui.onBrainInfo = refresh;
   refresh();
