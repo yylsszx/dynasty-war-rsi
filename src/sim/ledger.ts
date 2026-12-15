@@ -41,7 +41,8 @@ export class RewardLedger {
   }
 
   damageDealt(attacker: SimUnit, amt: number) {
-    this.addMicro(attacker.uid, amt / 50);
+    // 除以 90：软化即时输出奖励，防止“无脑冲锋”梯度压过战术权衡
+    this.addMicro(attacker.uid, amt / 90);
     const k = attacker.factionId;
     this.stats.dmgBy[k] = (this.stats.dmgBy[k] ?? 0) + amt;
   }

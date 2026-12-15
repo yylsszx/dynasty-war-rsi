@@ -439,9 +439,15 @@ button { font-family: inherit; cursor: pointer; }
 
 /* ============ 响应式 ============ */
 @media (max-width: 860px) {
-  #faction-rail { flex-direction: row; left: 8px; right: 130px; top: 52px; max-height: none; overflow-x: auto; overflow-y: hidden; max-width: none; }
+  #top-bar { flex-wrap: nowrap; gap: 4px; padding: 6px 8px; }
+  .chip { padding: 2px 7px; font-size: 9px; gap: 2px; }
+  .chip b { font-size: 12px; }
+    .fc-dip { display: none; }
+  .chip-group:first-child .chip:nth-child(3),
+  .chip-group:first-child .chip:nth-child(5) { display: none; }
+  #faction-rail { flex-direction: row; left: 8px; right: 128px; top: 50px; max-height: none; overflow-x: auto; overflow-y: hidden; max-width: none; }
   .faction-card { min-width: 148px; }
-  #minimap { width: 108px; height: 72px; }
+  #minimap { width: 104px; height: 69px; top: 50px; }
   #inspector { top: auto; bottom: 200px; width: min(268px, calc(100% - 24px)); max-height: 40vh; }
   #btn-add-faction { display: none; }
   .dock-body { max-height: 28vh; }

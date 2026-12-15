@@ -44,6 +44,7 @@ export class BattleScene extends Phaser.Scene {
   private acc = 0;
   private fpsAcc = 0;
   private fpsCount = 0;
+  private created = false;
 
   constructor() {
     super(BattleScene.KEY);
@@ -91,6 +92,7 @@ export class BattleScene extends Phaser.Scene {
     // 视口跟随小地图
     this.scale.on('resize', () => this.refreshMinimapViewport());
     this.refreshMinimapViewport();
+    this.created = true;
   }
 
   private refreshMinimapViewport() {
@@ -109,7 +111,7 @@ export class BattleScene extends Phaser.Scene {
 
   override update(_time: number, delta: number) {
     const host = this.host;
-    if (!host) return;
+    if (!this.created || !host) return;
     const dt = Math.min(50, delta) / 1000;
     const battle = host.battle;
 
