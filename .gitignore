@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+training-runs/
+*.log
+.DS_Store
+.env
+.env.*
+.secrets
+vite-cache/
+*.local

@@ -1,0 +1,32 @@
+{
+  "name": "dynasty-war-rsi",
+  "private": true,
+  "version": "1.0.0",
+  "description": "王朝战争·纵横捭阖 —— 2.5D 等距战场 + RSI 自学习神经网络（深度强化学习 PPO）重构版",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "train": "tsx scripts/train.ts",
+    "eval": "tsx scripts/eval.ts",
+    "icons": "tsx scripts/gen-icons.ts"
+  },
+  "dependencies": {
+    "phaser": "^3.90.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "eslint": "^9.30.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.35.0",
+    "vite": "^7.0.0",
+    "vitest": "^3.2.0"
+  }
+}

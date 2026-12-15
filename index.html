@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0a0f14">
+<meta name="description" content="王朝战争·纵横捭阖 —— 2.5D 等距战场，RSI 自学习神经网络（深度强化学习）驱动全军决策">
+<title>王朝战争·纵横捭阖</title>
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="./manifest.webmanifest">
+<style>
+  :root{
+    --bg-deep:#0a0f14; --bg-panel:rgba(12,18,28,.94); --gold:#c8a96e; --gold-dim:rgba(200,169,110,.5);
+    --jade:#5a8a6a; --cinnabar:#b53a3a; --silk:#e8dcc8; --text-sub:#9a9689; --border-subtle:rgba(200,169,110,.18);
+    --font-display:"STSong","Songti SC","SimSun","Noto Serif SC","KaiTi",serif;
+    --font-ui:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;background:var(--bg-deep);color:var(--silk);font-family:var(--font-ui);user-select:none;-webkit-user-select:none}
+  #screen-loading{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(ellipse at center,#141c2b 0%,#0a0f14 100%)}
+  #screen-loading .title{font-family:var(--font-display);font-size:34px;letter-spacing:14px;color:var(--gold);text-shadow:0 2px 24px rgba(0,0,0,.7);text-indent:14px}
+  #screen-loading .subtitle{font-family:var(--font-display);font-size:12px;letter-spacing:6px;color:var(--gold-dim);text-indent:6px}
+  #loading-bar{width:min(46vw,320px);height:4px;background:rgba(255,255,255,.07);border-radius:2px;overflow:hidden}
+  #loading-bar>div{height:100%;width:0%;background:linear-gradient(90deg,var(--jade),var(--gold));transition:width .3s}
+  #loading-text{font-size:11px;color:var(--text-sub);letter-spacing:2px}
+</style>
+</head>
+<body>
+  <div id="app">
+    <!-- 载入 -->
+    <div id="screen-loading">
+      <div class="title">王朝战争</div>
+      <div class="subtitle">纵 横 捭 阖 · RSI 觉 醒</div>
+      <div id="loading-bar"><div></div></div>
+      <div id="loading-text">正在锻造神经网络…</div>
+    </div>
+    <!-- 主菜单 -->
+    <section id="screen-menu" class="screen hidden">
+      <div class="menu-backdrop"></div>
+      <div class="menu-box">
+        <h1 class="menu-title">王朝战争</h1>
+        <div class="menu-sub">纵横捭阖 · RSI 自学习神经网络版</div>
+        <nav class="menu-nav">
+          <button id="menu-battle" class="menu-btn primary">出 征</button>
+          <button id="menu-training" class="menu-btn">训练中心</button>
+          <button id="menu-codex" class="menu-btn">兵法图鉴</button>
+          <button id="menu-settings" class="menu-btn">设 置</button>
+        </nav>
+        <div class="menu-foot">
+          <span id="app-version">v1.0.0</span>
+          <span id="menu-brain-info">策略：未装载</span>
+        </div>
+      </div>
+    </section>
+    <!-- 战场 -->
+    <section id="screen-battle" class="screen hidden">
+      <div id="battlefield"></div>
+      <div id="tactic-hint"></div>
+      <div id="event-toast"></div>
+      <header id="top-bar">
+        <div class="chip-group">
+          <span class="chip"><b id="chip-time">0</b><i>秒</i></span>
+          <span class="chip"><b id="chip-units">0</b><i>兵力</i></span>
+          <span class="chip"><b id="chip-bld">0</b><i>建筑</i></span>
+          <span class="chip"><b id="chip-bio">0</b><i>生物质</i></span>
+          <span class="chip"><b id="chip-fps">60</b><i>帧</i></span>
+        </div>
+        <div class="chip-group map-group"><span class="chip map-chip" id="chip-map">随机遭遇</span></div>
+        <div class="chip-group">
+          <button id="btn-intent" class="tool-btn" title="AI意图可视化">网</button>
+          <button id="btn-speed" class="tool-btn" title="倍速">1×</button>
+          <button id="btn-pause" class="tool-btn" title="暂停/继续">Ⅱ</button>
+          <button id="btn-reset" class="tool-btn" title="重整旗鼓">↻</button>
+          <button id="btn-exit" class="tool-btn" title="返回主菜单">☰</button>
+        </div>
+      </header>
+      <canvas id="minimap" width="150" height="100"></canvas>
+      <aside id="faction-rail"></aside>
+      <button id="btn-add-faction" title="新建阵营">＋</button>
+      <button id="btn-panel" title="指挥台">◈</button>
+      <aside id="inspector" class="hidden">
+        <button id="insp-close" title="关闭">×</button>
+        <div id="insp-basic"></div>
+        <div class="insp-section-title">· RSI 神经透视 ·</div>
+        <div id="insp-nn">
+          <canvas id="insp-probs" width="240" height="86"></canvas>
+          <canvas id="insp-obs" width="240" height="54"></canvas>
+          <div id="insp-meta"></div>
+        </div>
+      </aside>
+      <div id="joystick-layer"></div>
+    </section>
+    <!-- 训练中心 -->
+    <section id="screen-training" class="screen hidden">
+      <header class="sub-head">
+        <button id="train-back" class="back-btn">‹ 返回</button>
+        <h2>训 练 中 心</h2>
+        <div class="train-chips">
+          <span class="chip"><b id="train-steps">0</b><i>决策步</i></span>
+          <span class="chip"><b id="train-updates">0</b><i>更新</i></span>
+          <span class="chip"><b id="train-champion">v0</b><i>冠军</i></span>
+          <span class="chip"><b id="train-sps">0</b><i>步/秒</i></span>
+        </div>
+      </header>
+      <div class="train-layout">
+        <div class="charts-grid">
+          <div class="chart-card"><div class="chart-title">资格赛胜率</div><canvas id="chart-winrate" width="360" height="150"></canvas></div>
+          <div class="chart-card"><div class="chart-title">策略损失</div><canvas id="chart-piloss" width="360" height="150"></canvas></div>
+          <div class="chart-card"><div class="chart-title">价值损失</div><canvas id="chart-vloss" width="360" height="150"></canvas></div>
+          <div class="chart-card"><div class="chart-title">策略熵</div><canvas id="chart-entropy" width="360" height="150"></canvas></div>
+          <div class="chart-card"><div class="chart-title">平均回报</div><canvas id="chart-reward" width="360" height="150"></canvas></div>
+          <div class="chart-card"><div class="chart-title">吞吐 (步/秒)</div><canvas id="chart-speed" width="360" height="150"></canvas></div>
+        </div>
+        <aside class="train-side">
+          <div class="train-controls">
+            <button id="train-start" class="menu-btn primary">开始训练</button>
+            <label class="field">并行战场
+              <select id="train-envs"><option value="4">4</option><option value="6" selected>6</option><option value="8">8</option><option value="12">12</option></select>
+            </label>
+            <label class="field">算力预算
+              <select id="train-budget"><option value="8">8ms/帧</option><option value="14" selected>14ms/帧</option><option value="24">24ms/帧</option></select>
+            </label>
+            <button id="train-export" class="menu-btn">导出权重</button>
+            <button id="train-import" class="menu-btn">导入权重</button>
+            <input type="file" id="train-import-file" accept=".json,application/json" class="hidden">
+            <button id="train-reset" class="menu-btn danger">恢复出厂</button>
+          </div>
+          <div class="promote-title">晋级纪要</div>
+          <ul id="train-promotes"></ul>
+        </aside>
+      </div>
+    </section>
+    <!-- 兵法图鉴 -->
+    <section id="screen-codex" class="screen hidden">
+      <header class="sub-head"><button id="codex-back" class="back-btn">‹ 返回</button><h2>兵 法 图 鉴</h2></header>
+      <div id="codex-tabs"></div>
+      <div id="codex-list" class="codex-grid"></div>
+    </section>
+    <!-- 设置 -->
+    <section id="screen-settings" class="screen hidden">
+      <header class="sub-head"><button id="settings-back" class="back-btn">‹ 返回</button><h2>设 置</h2></header>
+      <div class="settings-grid">
+        <label class="field"><input type="checkbox" id="st-stable" checked><span>稳定模式（部署冠军网络，仅资格赛晋级后更新）</span></label>
+        <label class="field"><input type="checkbox" id="st-online" checked><span>对局中在线学习（采集经验训练演算网络）</span></label>
+        <label class="field"><input type="checkbox" id="st-intent" checked><span>默认显示 AI 意图</span></label>
+        <label class="field"><input type="checkbox" id="st-hpbar" checked><span>始终显示血条</span></label>
+        <label class="field">粒子规模
+          <select id="st-particles"><option value="120">精简（120）</option><option value="300" selected>标准（300）</option><option value="600">华丽（600）</option></select>
+        </label>
+        <label class="field">默认倍速
+          <select id="st-speed"><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        </label>
+        <div class="settings-about">
+          <p>《王朝战争·纵横捭阖》RSI 版 —— 以 Phaser 3 引擎重构原单文件 Demo，全部战术与战略决策由 RSI 自学习神经网络（PPO 深度强化学习）接管。</p>
+          <p id="settings-brain-meta"></p>
+        </div>
+        <button id="settings-save" class="menu-btn primary">保存设置</button>
+      </div>
+    </section>
+    <!-- 模态 -->
+    <div id="modal-faction" class="modal hidden">
+      <div class="modal-box">
+        <div class="modal-title">新建阵营</div>
+        <input type="text" class="modal-input" id="new-faction-name" placeholder="输入阵营名号（至多6字）" maxlength="6">
+        <div class="color-options" id="color-options"></div>
+        <div class="modal-btns"><button id="modal-faction-cancel">取消</button><button id="modal-faction-ok" class="primary">确认加入</button></div>
+      </div>
+    </div>
+    <div id="modal-report" class="modal hidden">
+      <div class="modal-box wide">
+        <div class="modal-title" id="report-title">战报</div>
+        <div id="report-body"></div>
+        <div class="modal-btns"><button id="report-ok" class="primary">再战一局</button><button id="report-exit">返回主菜单</button></div>
+      </div>
+    </div>
+    <div id="modal-confirm" class="modal hidden">
+      <div class="modal-box"><div class="modal-title" id="confirm-title">确认</div><div id="confirm-text"></div>
+      <div class="modal-btns"><button id="confirm-cancel">取消</button><button id="confirm-ok" class="primary">确认</button></div></div>
+    </div>
+    <div id="modal-pick" class="modal hidden">
+      <div class="modal-box"><div class="modal-title" id="pick-title">选择</div><div id="pick-body"></div></div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
