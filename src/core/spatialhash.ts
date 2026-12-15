@@ -42,6 +42,23 @@ export class SpatialHash {
     if (col >= 0 && col < this.cols && row >= 0 && row < this.rows) this.unitCells[this.idx(col, row)].delete(u);
   }
 
+  /**
+   * 单位跨格移动时同步其所在格子 —— 修复"哈希只在出生/死亡时登记"的失真：
+   * 单位一旦离开出生格，所有近邻查询（选敌/分离/塔索敌/阵型计数）都会漏掉它，
+   * 表现为部队坨成一团、决策看似迟钝。每 tick 调用一次（O(1)，仅跨格时写集合）。
+   */
+  moveUnit(u: SimUnit) {
+    if (u.hp <= 0) return;
+    const col = Math.max(0, Math.min(this.cols - 1, Math.floor(u.x / this.cellSize)));
+    const row = Math.max(0, Math.min(this.rows - 1, Math.floor(u.y / this.cellSize)));
+    if (col !== u._cellCol || row !== u._cellRow) {
+      this.removeUnitAt(u, u._cellCol, u._cellRow);
+      this.unitCells[this.idx(col, row)].add(u);
+      u._cellCol = col;
+      u._cellRow = row;
+    }
+  }
+
   addBuilding(b: SimBuilding) {
     const { col, row } = this.cellOf(b.x, b.y);
     this.bldCells[this.idx(col, row)].add(b);

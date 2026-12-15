@@ -85,6 +85,8 @@ export class App {
     this.brain = new Brain(0xD7A9_01);
     this.brain.stableMode = this.settings.stableMode;
     this.speed = this.settings.speed;
+    // 调试/QA 句柄：无副作用，供自动化验证与排查（window.__dw）
+    (globalThis as Record<string, unknown>).__dw = this;
   }
 
   async init() {

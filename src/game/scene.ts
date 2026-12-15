@@ -153,12 +153,14 @@ export class BattleScene extends Phaser.Scene {
       // 机甲（每帧驱动）
       this.controls.tick(dt * host.speed, battle);
 
-      // 同步渲染
-      this.views.syncBattle(battle, { showBars: host.settings.showBars, eliteMark: host.settings.eliteMark });
-      this.views.syncProjectiles(battle);
+      // 同步渲染：alpha = 本 tick 内的插值进度（0..1），
+      // 消除"渲染帧事1~2个模拟tick"造成的顿挫（46/60/120Hz 均丝滑）
+      const alpha = Math.min(1, this.acc / stepMs);
+      this.views.syncBattle(battle, { showBars: host.settings.showBars, eliteMark: host.settings.eliteMark }, alpha);
+      this.views.syncProjectiles(battle, alpha);
       this.territoryL.update(battle, dt);
       this.rallyL.update(battle);
-      this.intent.update(battle, dt, host.settings.showIntent);
+      this.intent.update(battle, dt, host.settings.showIntent, alpha);
 
       // 消费事件
       if (events) this.consumeEvents(events.drain());

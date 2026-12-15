@@ -10,6 +10,9 @@ import { paletteIndex } from '@/data/factions';
  * 视图池（俯视 2D 精美版）—— sim 实体 → Phaser 精灵（uid 索引，增删同步）。
  * 单位 = 柔影 + 染色圆底 + 白字（原版"彩圆白字"形式）+ 攻击白闪 +
  *        血条/耐力条/进化条 + 精英环/护盾环 + 状态图标 + 等级星。
+ * 丝滑关键：sim 为 60tps 固定步长，渲染帧率任意（46/60/120Hz…），
+ * 每帧按 alpha∈[0,1) 在上一 tick 位置(px,py)与当前位置(x,y)之间插值，
+ * 彻底消除"每帧吞 1~2 个 tick"造成的顿挫；玩家机甲每帧直移，不插值。
  */
 
 interface UnitView {
@@ -109,7 +112,8 @@ export class ViewPools {
     return { root, shadow, glyph, letter, flash, hpBg, hpFg, stFg, evoG, status, eliteRing, auraRing, stars, uid: u.uid };
   }
 
-  syncBattle(b: Battle, opts: { showBars: boolean; eliteMark: boolean }) {
+  syncBattle(b: Battle, opts: { showBars: boolean; eliteMark: boolean }, alpha = 1) {
+    const t = alpha <= 0 ? 0 : alpha >= 1 ? 1 : alpha;
     // 增
     for (const u of b.units) {
       if (!this.units.has(u.uid)) this.units.set(u.uid, this.makeUnitView(u));
@@ -121,20 +125,25 @@ export class ViewPools {
         this.units.delete(uid);
       }
     }
-    // 同步
+    // 同步（插值定位：丝滑行动）
     for (const u of b.units) {
       const view = this.units.get(u.uid)!;
-      view.root.setPosition(u.x, u.y);
-      view.root.setDepth(u.y);
+      let rx = u.x, ry = u.y;
+      if (!u.playerControlled) {
+        rx = u.px + (u.x - u.px) * t;
+        ry = u.py + (u.y - u.py) * t;
+      }
+      view.root.setPosition(rx, ry);
+      view.root.setDepth(ry);
       const scale = 0.6 + u.size / 24;
       view.glyph.setFrame(this.baseFrameOf(u.factionId, b));
       // 透明度：潜行/钻地
-      let alpha = 1;
-      if (u.def.stealth && u.stealthTimer > 0) alpha = 0.45;
-      if (u.burrowedTicks > 0) alpha = 0.35;
-      view.glyph.setAlpha(alpha);
-      view.letter.setAlpha(alpha);
-      view.shadow.setAlpha(0.85 * alpha);
+      let visA = 1;
+      if (u.def.stealth && u.stealthTimer > 0) visA = 0.45;
+      if (u.burrowedTicks > 0) visA = 0.35;
+      view.glyph.setAlpha(visA);
+      view.letter.setAlpha(visA);
+      view.shadow.setAlpha(0.85 * visA);
       // 攻击白闪（原版形式）
       if (u.attackTimer > 0) {
         view.flash.setAlpha(Math.min(0.42, u.attackTimer / 8 * 0.42));
@@ -251,14 +260,15 @@ export class ViewPools {
     }
   }
 
-  syncProjectiles(b: Battle) {
+  syncProjectiles(b: Battle, alpha = 1) {
+    const t = alpha <= 0 ? 0 : alpha >= 1 ? 1 : alpha;
     let i = 0;
     for (const p of b.projectiles.active) {
       if (i >= STATUS_CAP) break;
       const v = this.projPool[i] ?? this.newProj();
-      v.sprite.setPosition(p.x, p.y);
+      v.sprite.setPosition(p.px + (p.x - p.px) * t, p.py + (p.y - p.py) * t);
       v.sprite.setDepth(p.y + 1);
-      v.shadow.setPosition(p.x, p.y + 4);
+      v.shadow.setPosition(p.px + (p.x - p.px) * t, p.py + (p.y - p.py) * t + 4);
       const frame = p.kind === 'arrow' ? this.arrowFrameOf(p.factionId, b) : p.kind === 'magic' ? this.atlas.frames['proj:magic']! : p.kind === 'heal' ? this.atlas.frames['proj:heal']! : this.atlas.frames['proj:lob']!;
       v.sprite.setFrame(frame);
       if (p.kind === 'arrow') {

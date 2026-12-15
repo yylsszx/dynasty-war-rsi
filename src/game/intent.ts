@@ -30,7 +30,7 @@ export class IntentOverlay {
     layer.add(this.g);
   }
 
-  update(b: Battle, dt: number, enabled: boolean) {
+  update(b: Battle, dt: number, enabled: boolean, alpha = 1) {
     if (!enabled) {
       if (this.g.visible) { this.g.clear(); this.g.setVisible(false); }
       return;
@@ -40,22 +40,25 @@ export class IntentOverlay {
     if (this.acc < 0.12) return;
     this.acc = 0;
     this.g.clear();
+    const t = alpha <= 0 ? 0 : alpha >= 1 ? 1 : alpha;
     let drawn = 0;
     for (const u of b.units) {
       if (u.playerControlled || u.lastActionId < 0) continue;
       if (drawn++ > 450) break;
       const color = INTENT_COLORS[String(u.lastActionId)] ?? 0xffffff;
-      let tx = u.x, ty = u.y;
+      const ux = u.px + (u.x - u.px) * t;
+      const uy = u.py + (u.y - u.py) * t;
+      let tx = ux, ty = uy;
       if (u.target && u.target.hp > 0) {
         tx = u.target.x; ty = u.target.y;
       } else {
         // 无目标：按动作画短箭头
         const a = u.facing;
-        tx = u.x + Math.cos(a) * 40; ty = u.y + Math.sin(a) * 40;
+        tx = ux + Math.cos(a) * 40; ty = uy + Math.sin(a) * 40;
       }
       this.g.lineStyle(1.4, color, 0.42);
       this.g.beginPath();
-      this.g.moveTo(u.x, u.y);
+      this.g.moveTo(ux, uy);
       this.g.lineTo(tx, ty);
       this.g.strokePath();
       this.g.fillStyle(color, 0.7);

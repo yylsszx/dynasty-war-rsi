@@ -15,6 +15,8 @@ export type ProjectileTarget = SimUnit | SimBuilding | null;
 export class Projectile {
   active = false;
   x = 0; y = 0; vx = 0; vy = 0;
+  /** 上一 tick 位置（渲染插值用） */
+  px = 0; py = 0;
   speed = 7;
   damage = 0;
   factionId = '';
@@ -34,6 +36,7 @@ export class Projectile {
     aoe?: number; splash?: number; burnChance?: number; freezeChance?: number; color?: string;
   }) {
     this.x = opts.x; this.y = opts.y;
+    this.px = opts.x; this.py = opts.y;
     this.damage = opts.damage;
     this.factionId = opts.factionId;
     this.kind = opts.kind;
@@ -60,6 +63,7 @@ export class Projectile {
 
   update(b: Battle): boolean {
     if (!this.active) return false;
+    this.px = this.x; this.py = this.y;
     if (this.kind === 'lob') {
       // 落点固定（发射时锁定）
       this.x += this.vx; this.y += this.vy;

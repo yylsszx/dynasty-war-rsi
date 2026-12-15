@@ -84,6 +84,7 @@ export class Battle {
   private uidCounter = 1;
   private _scratchU: SimUnit[] = [];
   private _scratchB: SimBuilding[] = [];
+  private _spawnScratch: SimUnit[] = [];
   private _unitsByFaction = new Map<string, SimUnit[]>();
   private _snapshots = new Map<string, { atk: number; def: number; regen: number; spd: number }>();
   private _commanderUnits = new Map<string, SimUnit>();
@@ -215,10 +216,31 @@ export class Battle {
     return this.factionState(fid).tech.tiers[category] ?? 0;
   }
 
-  spawnUnit(factionId: string, type: string, x: number, y: number, enforceTech = false): SimUnit | null {
+  spawnUnit(factionId: string, type: string, x: number, y: number, enforceTech = false, disperse = true): SimUnit | null {
     if (this.units.length >= this.maxUnits) return null;
     if (enforceTech && !this.techUnlocked(factionId, type)) return null;
-    const u = new SimUnit(factionId, type, clamp(x, 12, WORLD_W - 12), clamp(y, 12, WORLD_H - 12));
+    let fx = clamp(x, 12, WORLD_W - 12);
+    let fy = clamp(y, 12, WORLD_H - 12);
+    if (disperse) {
+      // 出生落点避让：与现有单位硬重叠时按确定性黄金螺旋外移（不消耗 RNG 流，保持同种子复现）。
+      // 编辑器布阵（applyCustomMap）传 disperse=false 以尊重作者原意。
+      const seed = this.uidCounter;
+      const list = this._spawnScratch;
+      for (let k = 0; k < 9; k++) {
+        list.length = 0;
+        this.spatial.collectUnits(fx, fy, 34, list);
+        let hit = false;
+        for (const o of list) {
+          if (Math.hypot(o.x - fx, o.y - fy) < (7 + o.size) * 0.9) { hit = true; break; }
+        }
+        if (!hit) break;
+        const a = (seed + k * 11) * 2.39996323;
+        const r = 9 + k * 7;
+        fx = clamp(x + Math.cos(a) * r, 12, WORLD_W - 12);
+        fy = clamp(y + Math.sin(a) * r, 12, WORLD_H - 12);
+      }
+    }
+    const u = new SimUnit(factionId, type, fx, fy);
     u.uid = this.uidCounter++;
     u.flankSide = u.uid % 2 === 0 ? 1 : -1;
     u.decisionTimer = u.uid % ENGINE.decisionInterval;
@@ -279,10 +301,10 @@ export class Battle {
     for (const b of this.buildings) this.spatial.removeBuilding(b);
     this.buildings.length = 0;
     this._unitsByFaction.clear();
-    // 编辑器布阵（spawnUnit 自身入列+入哈希）
+    // 编辑器布阵（spawnUnit 自身入列+入哈希；不散布，尊重作者原意）
     for (const su of m.units) {
       if (!this.factionState(su.fid)) continue;
-      this.spawnUnit(su.fid, su.type, su.x, su.y);
+      this.spawnUnit(su.fid, su.type, su.x, su.y, false, false);
     }
     for (const sb of m.buildings) {
       if (!this.factionState(sb.fid) || !(sb.type in BUILDING_TYPES)) continue;
@@ -315,6 +337,12 @@ export class Battle {
     if (this.finished) return;
     this.tickIndex++;
     this.time = this.tickIndex / ENGINE.tps;
+
+    // 插值快照：留档本 tick 起始位置，渲染层在两 tick 之间按 alpha 插值（丝滑行动的关键）
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i]!;
+      u.px = u.x; u.py = u.y;
+    }
 
     this._unitsByFaction.clear();
     this._snapshots.clear();
@@ -369,6 +397,10 @@ export class Battle {
         tickAction(this, u);
       }
     }
+
+    // 空间哈希随移动刷新：否则离开出生格的单位对所有近邻查询“隐身”，
+    // 分离力失效（部队坨成一团）、选敌失真（决策看似迟钝）。
+    for (let i = 0; i < this.units.length; i++) this.spatial.moveUnit(this.units[i]!);
 
     // 宏观层
     for (const f of this.factions) {
@@ -596,6 +628,9 @@ export class Battle {
     if (u.hp <= 0) return;
     u.x = clamp(u.x + dx, 30, WORLD_W - 30);
     u.y = clamp(u.y + dy, 30, WORLD_H - 30);
+    // 机甲每帧直移：同步插值锚点与哈希格子，避免渲染层回拉/查询失真
+    u.px = u.x; u.py = u.y;
+    this.spatial.moveUnit(u);
   }
 
   playerAutoFire(u: SimUnit): boolean {

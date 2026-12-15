@@ -32,6 +32,8 @@ export class SimUnit {
   vision: number;
   defBonus: number; baseDefBonus: number;
   level = 1; kills = 0;
+  /** 上一 tick 位置（渲染插值用；构造时等于出生点，每 tick 开头由 Battle 快照） */
+  px = 0; py = 0;
   cooldown = 0; specialCd = 0; buildCd = 0; attackTimer = 0;
   shield = 0; holyShield: number;
   rageStack = 0;
@@ -90,6 +92,7 @@ export class SimUnit {
     this.defBonus = this.baseDefBonus;
     this.holyShield = cfg.holyShield ?? 0;
     this.x = x; this.y = y;
+    this.px = x; this.py = y;
     this.lifetime = cfg.lifetime ?? -1;
     this._spawnerTimer = cfg.spawnTimer ?? 0;
     this._mirrorTimer = cfg.mirrorTimer ?? 0;

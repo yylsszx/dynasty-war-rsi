@@ -458,3 +458,118 @@ describe('科技接管与自定义地图', () => {
     expect(['red', 'blue', null]).toContain(b.result?.winner ?? null);
   });
 });
+
+describe('丝滑行动与阵型空间（v1.3 回归）', () => {
+  it('空间哈希随移动刷新：远离出生格的单位仍能被近邻查询命中', () => {
+    const b = makeBattle(2024, 'confrontation', stubHooks);
+    for (let i = 0; i < 300; i++) b.step();
+    expect(b.units.length).toBeGreaterThan(0);
+    // 修复前：单位跨格移动后仍登记在出生格，对以其真实位置为中心的小半径查询"隐身"
+    for (const u of b.units) {
+      if (u.hp <= 0) continue;
+      const list = b.borrowScratchUnits();
+      b.spatial.collectUnits(u.x, u.y, 8, list);
+      expect(list.includes(u)).toBe(true);
+    }
+  });
+
+  it('插值快照：px/py 留档上一 tick 位置（渲染插值锚点）', () => {
+    const b = makeBattle(2025, 'confrontation', stubHooks);
+    const u = b.units[0]!;
+    expect(u.px).toBe(u.x); // 出生时锚点=出生点
+    const x0 = u.x;
+    b.step();
+    expect(u.px).toBe(x0);
+    for (let i = 0; i < 30; i++) {
+      const prevX = u.x;
+      b.step();
+      expect(u.px).toBe(prevX);
+      // 插值区间有效：当前位置与锚点距离不超过单 tick 位移上限
+      expect(Math.abs(u.x - u.px)).toBeLessThanOrEqual(8);
+      expect(Math.abs(u.y - u.py)).toBeLessThanOrEqual(8);
+    }
+  });
+
+  it('分离力：同阵营完全重叠的单位自然散开至阵型间距', () => {
+    const m = blankCustomMap('散开');
+    m.units.push({ fid: 'red', type: 'swordsman', x: 1200, y: 800 });
+    m.units.push({ fid: 'red', type: 'swordsman', x: 1200, y: 800 });
+    const b = new Battle({
+      seed: 7, mapId: 'confrontation', factionSeeds: INITIAL_FACTIONS, customMap: m, maxUnits: 800,
+      hooks: { micro: () => 10 }, // 按兵不动：唯一动力是分离力
+    });
+    for (let i = 0; i < 120; i++) b.step();
+    const reds = b.units.filter((u) => u.factionId === 'red');
+    expect(reds.length).toBe(2);
+    const d = Math.hypot(reds[0]!.x - reds[1]!.x, reds[0]!.y - reds[1]!.y);
+    expect(Number.isFinite(d)).toBe(true);
+    expect(d).toBeGreaterThan(12);
+  });
+
+  it('敌我不穿透：接战双方保持最小间距，不再搅成一坨', () => {
+    const m = blankCustomMap('接战');
+    m.units.push({ fid: 'red', type: 'swordsman', x: 1200, y: 800 });
+    m.units.push({ fid: 'blue', type: 'swordsman', x: 1200, y: 800 });
+    const b = new Battle({
+      seed: 8, mapId: 'confrontation', factionSeeds: INITIAL_FACTIONS, customMap: m, maxUnits: 800,
+      hooks: { micro: () => 0 }, // 全员突进近敌
+    });
+    let minD = Infinity;
+    for (let i = 0; i < 90; i++) {
+      b.step();
+      const r = b.units.find((u) => u.factionId === 'red');
+      const bl = b.units.find((u) => u.factionId === 'blue');
+      if (i >= 5 && r && bl) {
+        const d = Math.hypot(r.x - bl.x, r.y - bl.y);
+        if (d < minD) minD = d;
+      }
+    }
+    expect(Number.isFinite(minD)).toBe(true);
+    expect(minD).toBeGreaterThan(7);
+  });
+
+  it('集结散布：部队向集结点聚拢后自然铺开成面，而非挤成一点', () => {
+    const m = blankCustomMap('集结');
+    for (let k = 0; k < 12; k++) m.units.push({ fid: 'red', type: 'swordsman', x: 900, y: 800 });
+    const b = new Battle({
+      seed: 9, mapId: 'confrontation', factionSeeds: INITIAL_FACTIONS, customMap: m, maxUnits: 800,
+      // 宏观网指定 4 号中央扇区（集结点 (1200,800)），微观全员执行"集结"
+      hooks: { micro: () => 7, macro: () => ({ stance: 0, rally: 4, repro: 0, tech: 0 }) },
+    });
+    for (let i = 0; i < 480; i++) b.step();
+    const reds = b.units.filter((u) => u.factionId === 'red' && u.hp > 0);
+    expect(reds.length).toBeGreaterThanOrEqual(8);
+    let cx = 0, cy = 0;
+    for (const u of reds) { cx += u.x; cy += u.y; }
+    cx /= reds.length; cy /= reds.length;
+    let maxD = 0;
+    for (const u of reds) maxD = Math.max(maxD, Math.hypot(u.x - cx, u.y - cy));
+    expect(maxD).toBeGreaterThan(25); // 铺开成面
+    for (const u of reds) {
+      expect(Math.hypot(u.x - 1200, u.y - 800)).toBeLessThan(110); // 均抵达集结区
+    }
+  });
+
+  it('玩家战令即时生效：1-3 tick 内错峰重决策并执行强制动作', () => {
+    const b = makeBattle(2026, 'confrontation', stubHooks);
+    b.step(); // 阵营索引就绪
+    const cmd = b.commanderOf('red')!;
+    expect(cmd.useStrategicOrder('defend', b, false)).toBe(true);
+    for (const u of b.unitsOf('red')) expect(u.decisionTimer).toBeLessThanOrEqual(3);
+    for (let i = 0; i < 4; i++) b.step();
+    for (const u of b.unitsOf('red')) {
+      if (u.command) expect(u.lastActionId).toBe(3); // 铁壁固守 → 强制阵守
+    }
+  });
+
+  it('AI 战令保持原决策节拍（RL 训练动态不变）', () => {
+    const b = makeBattle(2027, 'confrontation', stubHooks);
+    b.step();
+    const cmd = b.commanderOf('red')!;
+    const before = Math.max(...b.unitsOf('red').map((u) => u.decisionTimer));
+    expect(before).toBeGreaterThan(3);
+    expect(cmd.useStrategicOrder('defend', b, true)).toBe(true);
+    const after = Math.max(...b.unitsOf('red').map((u) => u.decisionTimer));
+    expect(after).toBe(before); // AI 下达不压缩决策节拍
+  });
+});

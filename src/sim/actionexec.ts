@@ -72,10 +72,11 @@ export function tickAction(b: Battle, u: SimUnit) {
       break;
     }
     case 4: {
-      // 撤退：回本阵
+      // 撤退：回本阵（停止距离随规模外扩，避免全员挤在基地一点）
       const base = b.getFactionBase(u.factionId);
+      const stop = Math.min(80, 40 + Math.sqrt(b.unitsOf(u.factionId).length + 1) * 5);
       const d = Math.hypot(base.x - u.x, base.y - u.y);
-      if (d > 40) {
+      if (d > stop) {
         const a = Math.atan2(base.y - u.y, base.x - u.x);
         tx = u.x + Math.cos(a) * spd;
         ty = u.y + Math.sin(a) * spd;
@@ -128,10 +129,11 @@ export function tickAction(b: Battle, u: SimUnit) {
       break;
     }
     case 7: {
-      // 集结：向集结点/统帅靠拢
+      // 集结：向集结点/统帅靠拢（集结区随部队规模外扩，让多人集结自然散开成面而非挤成一点）
       const rp = b.rallyPointOf(u.factionId);
+      const stop = Math.min(95, 25 + Math.sqrt(b.unitsOf(u.factionId).length + 1) * 7);
       const d = Math.hypot(rp.x - u.x, rp.y - u.y);
-      if (d > 25) {
+      if (d > stop) {
         const a = Math.atan2(rp.y - u.y, rp.x - u.x);
         tx = u.x + Math.cos(a) * spd * 0.9;
         ty = u.y + Math.sin(a) * spd * 0.9;
@@ -199,21 +201,34 @@ export function tickAction(b: Battle, u: SimUnit) {
       break;
   }
 
-  // —— 分离力（原版：仅同阵营）——
+  // —— 分离力（阵型空间）：友军硬重叠强排斥留出队列间隙；
+  // 敌军硬重叠弱排斥（半径更小，保证近战射程内始终够得着目标），
+  // 杜绝“敌我搅成一坨/完全重叠”，交战时自然形成战线。——
   let sx = 0, sy = 0;
-  const sepR = u.size * 3.5;
   const list = b.borrowScratchUnits();
-  b.spatial.collectUnits(u.x, u.y, sepR, list);
+  b.spatial.collectUnits(u.x, u.y, 32, list);
   for (const o of list) {
-    if (o === u || o.factionId !== u.factionId || o.hp <= 0) continue;
-    const d = Math.hypot(o.x - u.x, o.y - u.y);
-    if (d < sepR && d > 0.001) {
-      const a = Math.atan2(u.y - o.y, u.x - o.x);
-      const force = (sepR - d) / sepR;
-      sx += Math.cos(a) * force * 2;
-      sy += Math.sin(a) * force * 2;
+    if (o === u || o.hp <= 0) continue;
+    const dx = u.x - o.x, dy = u.y - o.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 0.001) {
+      // 完全重叠：黄金角确定性推开（不用 RNG，保持同种子复现）
+      const ga = u.uid * 2.39996323;
+      sx += Math.cos(ga) * 1.6;
+      sy += Math.sin(ga) * 1.6;
+      continue;
+    }
+    const ally = o.factionId === u.factionId;
+    const rr = (u.size + o.size) * (ally ? 1.35 : 0.92);
+    if (d < rr) {
+      const f = 1 - d / rr;            // 重叠越深推力越大（平方软特性，接近 rr 时趋于 0，稳态微浮动 < 1px）
+      const w = ally ? 3.2 : 2.4;
+      sx += (dx / d) * f * f * w;
+      sy += (dy / d) * f * f * w;
     }
   }
+  const sepMag = Math.hypot(sx, sy);
+  if (sepMag > 3.6) { sx = (sx / sepMag) * 3.6; sy = (sy / sepMag) * 3.6; }
   tx += sx; ty += sy;
 
   // —— 位移结算（原版流程）——

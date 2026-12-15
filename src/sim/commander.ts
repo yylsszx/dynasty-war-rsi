@@ -153,6 +153,11 @@ export class Commander {
     }
     b.events.emit({ t: 'order', factionId: this.factionId, order: id });
     b.ledger.orderIssued(this.factionId, id, fromNetwork);
+    // 玩家手动下达：1-3 tick 内错峰重决策，战令下一拍立即接管（极速响应）；
+    // AI 宏观网络（fromNetwork=true）保持原节奏，不改变训练动态。
+    if (!fromNetwork) {
+      for (const u of my) u.decisionTimer = Math.min(u.decisionTimer, 1 + (u.uid % 3));
+    }
     return true;
   }
 
