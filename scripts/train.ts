@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Brain } from '../src/rl/brain';
 import { Trainer, type TrainerEvent } from '../src/rl/trainer';
-import { serializeNet, rebuildNet, normFrom, type BrainFile } from '../src/rl/serialize';
+import { serializeNet, rebuildNet, normFrom, f32ToB64, type BrainFile } from '../src/rl/serialize';
 import { Series } from '../src/rl/metrics';
 import { Rng } from '../src/core/rng';
 
@@ -149,15 +149,44 @@ while (Date.now() - t0 < budgetMs) {
 console.log('[train] 预算耗尽，收尾…');
 trainer.flush();
 
-const meta = {
-  steps: brain.metrics.microSteps,
-  updates: brain.metrics.microUpdates,
-  championVersion: brain.metrics.championVersion,
-  createdAt: Date.now(),
-  note,
-};
-const micro = serializeNet(brain.microNet, brain.microNorm, 'micro', meta);
-const macro = serializeNet(brain.macroNet, brain.macroNorm, 'macro', meta);
+/** 若存在冠军快照（资格赛证明更强），导出冠军而非当前训练网 */
+function exportFile(kind: 'micro' | 'macro'): BrainFile {
+  const meta = {
+    steps: brain.metrics.microSteps,
+    updates: brain.metrics.microUpdates,
+    championVersion: brain.metrics.championVersion,
+    createdAt: Date.now(),
+    note,
+  };
+  const snap = brain.champion;
+  if (snap) {
+    const layers = (kind === 'micro' ? snap.micro : snap.macro).layers;
+    const norm = kind === 'micro' ? snap.microNorm : snap.macroNorm;
+    const dim = kind === 'micro' ? 120 : 136;
+    const heads = kind === 'micro'
+      ? [{ name: 'policy', size: 12 }, { name: 'value', size: 1 }, { name: 'evo', size: 6 }]
+      : [{ name: 'stance', size: 9 }, { name: 'rally', size: 9 }, { name: 'repro', size: 12 }, { name: 'value', size: 1 }];
+    return {
+      format: 'dw-brain',
+      v: 1,
+      kind,
+      meta,
+      net: {
+        inDim: dim,
+        hidden: [128, 128],
+        heads,
+        layers: layers.map((l) => f32ToB64(l)),
+        norm: { mean: f32ToB64(norm.mean), var: f32ToB64(norm.var), count: norm.count },
+      },
+    };
+  }
+  const net = kind === 'micro' ? brain.microNet : brain.macroNet;
+  const norm = kind === 'micro' ? brain.microNorm : brain.macroNorm;
+  return serializeNet(net, norm, kind, meta);
+}
+
+const micro = exportFile('micro');
+const macro = exportFile('macro');
 fs.writeFileSync(path.join(outDir, 'micro.json'), JSON.stringify(micro));
 fs.writeFileSync(path.join(outDir, 'macro.json'), JSON.stringify(macro));
 const report = {
