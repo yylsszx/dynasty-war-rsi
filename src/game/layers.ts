@@ -1,26 +1,56 @@
 import Phaser from 'phaser';
 import type { Battle } from '@/sim/battle';
 import { CONFIG } from '@/config/constants';
-import { cellCenterIso, worldToIso } from '@/game/isometric';
+import { cellCenter } from '@/game/viewproj';
 import type { AtlasFull } from '@/game/textures';
 
 /**
- * 静态图层：地形（384 菱形，一次性）+ 领地染色（4Hz 重绘）+ 前线（脉冲）+ 集结旗。
+ * 静态图层（俯视 2D）：地形方格（384 块，一次性）+ 金色细网格 + 世界边框、
+ * 领地染色（4Hz 重绘）+ 前线（轴对齐脉冲发光边界）+ 集结旗。
  * 小地图：俯视 2D canvas（点击跳转）。
  */
 export class TerrainLayer {
   private tiles: Phaser.GameObjects.Image[] = [];
+  private grid: Phaser.GameObjects.Graphics;
+  private border: Phaser.GameObjects.Graphics;
 
   constructor(scene: Phaser.Scene, atlas: AtlasFull, layer: Phaser.GameObjects.Container) {
     for (let r = 0; r < CONFIG.gridRows; r++) {
       for (let c = 0; c < CONFIG.gridCols; c++) {
         // 占位先画 plain，attach 时换帧
         const img = scene.add.image(0, 0, atlas.key, atlas.terrainFrame('plain', (r + c) % 2));
+        img.setScale(CONFIG.worldCellSize / 64);
         layer.add(img);
         this.tiles.push(img);
       }
     }
     this.tiles.forEach((img) => img.setDepth(-100));
+    // 细网格（原版形式：极淡金线）
+    this.grid = scene.add.graphics();
+    this.grid.setDepth(-99);
+    layer.add(this.grid);
+    const cs = CONFIG.worldCellSize;
+    this.grid.lineStyle(0.6, 0xc8a96e, 0.045);
+    for (let c = 0; c <= CONFIG.gridCols; c++) {
+      this.grid.beginPath();
+      this.grid.moveTo(c * cs, 0);
+      this.grid.lineTo(c * cs, CONFIG.gridRows * cs);
+      this.grid.strokePath();
+    }
+    for (let r = 0; r <= CONFIG.gridRows; r++) {
+      this.grid.beginPath();
+      this.grid.moveTo(0, r * cs);
+      this.grid.lineTo(CONFIG.gridCols * cs, r * cs);
+      this.grid.strokePath();
+    }
+    // 世界边框（鎏金细框 + 外渐暗）
+    this.border = scene.add.graphics();
+    this.border.setDepth(-98);
+    layer.add(this.border);
+    this.border.lineStyle(2, 0xc8a96e, 0.22);
+    this.border.strokeRect(0, 0, CONFIG.gridCols * cs, CONFIG.gridRows * cs);
+    this.border.lineStyle(1, 0xc8a96e, 0.1);
+    this.border.strokeRect(-6, -6, CONFIG.gridCols * cs + 12, CONFIG.gridRows * cs + 12);
   }
 
   attach(b: Battle, atlas: AtlasFull) {
@@ -30,8 +60,8 @@ export class TerrainLayer {
         const tid = b.terrain.get(r, c);
         const img = this.tiles[i]!;
         img.setFrame(atlas.terrainFrame(tid, (r + c) % 2));
-        const { ix, iy } = cellCenterIso(r, c, CONFIG.worldCellSize);
-        img.setPosition(ix, iy);
+        const { x, y } = cellCenter(r, c, CONFIG.worldCellSize);
+        img.setPosition(x, y);
         i++;
       }
     }
@@ -63,18 +93,14 @@ export class TerritoryLayer {
         const owner = b.occupation.owner(r, c, 30);
         if (!owner) continue;
         const f = b.factionState(owner);
-        const { ix, iy } = cellCenterIso(r, c, cs);
         const color = Phaser.Display.Color.HexStringToColor(f.color).color;
-        this.g.fillStyle(color, 0.14);
-        this.g.fillTriangle(ix, iy - cs * 0.31, ix + cs * 0.62, iy, ix, iy + cs * 0.31);
-        this.g.fillTriangle(ix, iy - cs * 0.31, ix - cs * 0.62, iy, ix, iy + cs * 0.31);
+        this.g.fillStyle(color, 0.13);
+        this.g.fillRect(c * cs, r * cs, cs, cs);
       }
     }
-    // 前线：不同拥有者的相邻格边界
+    // 前线：不同拥有者的相邻格边界（原版轴对齐形式 + 脉冲发光）
     this.f.clear();
-    const pulse = 0.35 + Math.sin(performance.now() / 300) * 0.18;
-    const halfW = cs * 0.62 * 0.5;
-    const halfH = cs * 0.31 * 0.5;
+    const pulse = 0.42 + Math.sin(performance.now() / 300) * 0.2;
     for (let r = 0; r < CONFIG.gridRows; r++) {
       for (let c = 0; c < CONFIG.gridCols; c++) {
         const o = b.occupation.owner(r, c, 25);
@@ -82,35 +108,45 @@ export class TerritoryLayer {
         const right = c + 1 < CONFIG.gridCols ? b.occupation.owner(r, c + 1, 25) : null;
         const down = r + 1 < CONFIG.gridRows ? b.occupation.owner(r + 1, c, 25) : null;
         if (right && right !== o) {
-          const { ix, iy } = cellCenterIso(r, c, cs);
-          const x1 = ix + halfW, y1 = iy + halfH;
+          const x = (c + 1) * cs;
           const color1 = Phaser.Display.Color.HexStringToColor(b.factionState(o).color).color;
           const color2 = Phaser.Display.Color.HexStringToColor(b.factionState(right).color).color;
-          this.f.lineStyle(2.5, color1, pulse);
+          // 发光底
+          this.f.lineStyle(6, color1, 0.10 * pulse);
           this.f.beginPath();
-          this.f.moveTo(x1 - 3, y1 - 6);
-          this.f.lineTo(x1 + 3, y1 + 6);
+          this.f.moveTo(x, r * cs + 1);
+          this.f.lineTo(x, (r + 1) * cs - 1);
           this.f.strokePath();
-          this.f.lineStyle(2.5, color2, pulse);
+          // 主线
+          this.f.lineStyle(2.4, color1, pulse);
           this.f.beginPath();
-          this.f.moveTo(x1 + 3 - 3, y1 + 6 + 1);
-          this.f.lineTo(x1 + 3 + 3, y1 + 6 + 6);
+          this.f.moveTo(x - 1.2, r * cs + 2);
+          this.f.lineTo(x - 1.2, (r + 1) * cs - 2);
+          this.f.strokePath();
+          this.f.lineStyle(2.4, color2, pulse);
+          this.f.beginPath();
+          this.f.moveTo(x + 1.2, r * cs + 2);
+          this.f.lineTo(x + 1.2, (r + 1) * cs - 2);
           this.f.strokePath();
         }
         if (down && down !== o) {
-          const { ix, iy } = cellCenterIso(r, c, cs);
-          const x2 = ix - halfW, y2 = iy + halfH;
+          const y = (r + 1) * cs;
           const color1 = Phaser.Display.Color.HexStringToColor(b.factionState(o).color).color;
           const color2 = Phaser.Display.Color.HexStringToColor(b.factionState(down).color).color;
-          this.f.lineStyle(2.5, color1, pulse);
+          this.f.lineStyle(6, color1, 0.10 * pulse);
           this.f.beginPath();
-          this.f.moveTo(x2 + 3, y2 - 6);
-          this.f.lineTo(x2 - 3, y2 + 6);
+          this.f.moveTo(c * cs + 1, y);
+          this.f.lineTo((c + 1) * cs - 1, y);
           this.f.strokePath();
-          this.f.lineStyle(2.5, color2, pulse);
+          this.f.lineStyle(2.4, color1, pulse);
           this.f.beginPath();
-          this.f.moveTo(x2 - 3 - 3, y2 + 6);
-          this.f.lineTo(x2 - 3 + 3, y2 + 6 + 6);
+          this.f.moveTo(c * cs + 2, y - 1.2);
+          this.f.lineTo((c + 1) * cs - 2, y - 1.2);
+          this.f.strokePath();
+          this.f.lineStyle(2.4, color2, pulse);
+          this.f.beginPath();
+          this.f.moveTo(c * cs + 2, y + 1.2);
+          this.f.lineTo((c + 1) * cs - 2, y + 1.2);
           this.f.strokePath();
         }
       }
@@ -133,8 +169,7 @@ export class RallyLayer {
     this.flags.forEach((img, i) => {
       if (i < factions.length) {
         const f = factions[i]!;
-        const { ix, iy } = worldToIso(f.rally!.x, f.rally!.y);
-        img.setPosition(ix, iy - 8 + Math.sin(performance.now() / 400 + i) * 2);
+        img.setPosition(f.rally!.x, f.rally!.y - 8 + Math.sin(performance.now() / 400 + i) * 2.5);
         img.setTint(Phaser.Display.Color.HexStringToColor(f.color).color);
         img.setVisible(true);
       } else img.setVisible(false);
@@ -176,7 +211,7 @@ export class Minimap {
       for (let c = 0; c < CONFIG.gridCols; c += 1) {
         const tid = b.terrain.get(r, c);
         if (tid !== 'plain') {
-          ctx.fillStyle = { forest: '#1d3527', hill: '#33301f', river: '#16303f', building: '#2b2f36', swamp: '#26251a' }[tid] ?? '#12202c';
+          ctx.fillStyle = { forest: '#152619', hill: '#242213', river: '#10222e', building: '#1f2228', swamp: '#1a1910' }[tid] ?? '#12202c';
           ctx.fillRect(c * CONFIG.worldCellSize * sx, r * CONFIG.worldCellSize * sy, CONFIG.worldCellSize * sx, CONFIG.worldCellSize * sy);
         }
       }

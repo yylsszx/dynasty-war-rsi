@@ -6,7 +6,7 @@ import { ViewPools } from '@/game/views';
 import { TerrainLayer, TerritoryLayer, RallyLayer, Minimap } from '@/game/layers';
 import { IntentOverlay } from '@/game/intent';
 import { Controls } from '@/game/controls';
-import { ISO_W, ISO_H, ISO_X_OFF } from '@/game/isometric';
+import { VIEW_W, VIEW_H, VIEW_BOUNDS } from '@/game/viewproj';
 import { EVO_NAMES } from '@/data/units';
 
 /** BattleScene 与 App 之间的接口（避免循环依赖） */
@@ -45,6 +45,10 @@ export class BattleScene extends Phaser.Scene {
   private fpsAcc = 0;
   private fpsCount = 0;
   private created = false;
+  /** 待适配镜头（战场屏从隐藏变为可见后 scale 尺寸就绪时执行） */
+  private fitPending = false;
+  /** 用户已手动缩放/拖拽（之后不再自动适配） */
+  userCam = false;
 
   constructor() {
     super(BattleScene.KEY);
@@ -72,13 +76,11 @@ export class BattleScene extends Phaser.Scene {
     this.intent = new IntentOverlay(this, this.fxLayer);
 
     const cam = this.cameras.main;
-    cam.setBounds(-ISO_X_OFF - 240, -240, ISO_W + 480, ISO_H + 480);
+    cam.setBounds(VIEW_BOUNDS.x, VIEW_BOUNDS.y, VIEW_BOUNDS.w, VIEW_BOUNDS.h);
 
     const minimapCanvas = document.getElementById('minimap') as HTMLCanvasElement;
     this.minimap = new Minimap(minimapCanvas, (fx, fy) => {
-      const ix = fx * ISO_W;
-      const iy = fy * ISO_H;
-      cam.centerOn(ix - ISO_X_OFF + ISO_X_OFF, iy);
+      cam.centerOn(fx * VIEW_W, fy * VIEW_H);
     });
 
     this.controls = new Controls(this, {
@@ -90,7 +92,10 @@ export class BattleScene extends Phaser.Scene {
     });
 
     // 视口跟随小地图
-    this.scale.on('resize', () => this.refreshMinimapViewport());
+    this.scale.on('resize', () => {
+      // 屏幕尺寸就绪/变化时重新适配镜头（用户未手动操控过的情况下）
+      if (!this.userCam && this.host?.battle) this.fitPending = true;
+    });
     this.refreshMinimapViewport();
     this.created = true;
   }
@@ -102,16 +107,26 @@ export class BattleScene extends Phaser.Scene {
   attachBattle(b: Battle) {
     this.views.clearAll();
     this.terrainL.attach(b, this.atlas);
-    // 居中镜头于战场
-    const cam = this.cameras.main;
-    cam.setZoom(Math.max(0.35, Math.min(this.scale.width / ISO_W, this.scale.height / ISO_H) * 1.15));
-    cam.centerOn(ISO_W / 2 - 400, ISO_H / 2);
+    this.userCam = false;
+    this.fitPending = true; // 延迟到 scale 尺寸就绪的那一帧再适配（战场屏可能刚从隐藏变为可见）
     this.acc = 0;
+  }
+
+  private fitCamera() {
+    const cam = this.cameras.main;
+    const zoom = Math.max(0.28, Math.min(this.scale.width / VIEW_W, this.scale.height / VIEW_H) * 1.18);
+    cam.setZoom(zoom);
+    cam.centerOn(VIEW_W / 2, VIEW_H / 2);
   }
 
   override update(_time: number, delta: number) {
     const host = this.host;
     if (!this.created || !host) return;
+    // 镜头适配（scale 尺寸就绪后）
+    if (this.fitPending && this.scale.width > 100) {
+      this.fitPending = false;
+      this.fitCamera();
+    }
     const dt = Math.min(50, delta) / 1000;
     const battle = host.battle;
 
@@ -154,9 +169,9 @@ export class BattleScene extends Phaser.Scene {
     const cam = this.cameras.main;
     if (battle) {
       const vw = cam.width / cam.zoom, vh = cam.height / cam.zoom;
-      const vx = (cam.scrollX + cam.width / 2 - vw / 2 + ISO_X_OFF) / ISO_W;
-      const vy = (cam.scrollY + cam.height / 2 - vh / 2) / ISO_H;
-      this.minimap.setViewport(vx, vy, vw / ISO_W, vh / ISO_H);
+      const vx = (cam.scrollX + cam.width / 2 - vw / 2) / VIEW_W;
+      const vy = (cam.scrollY + cam.height / 2 - vh / 2) / VIEW_H;
+      this.minimap.setViewport(vx, vy, vw / VIEW_W, vh / VIEW_H);
       this.minimap.update(battle, dt);
     }
   }

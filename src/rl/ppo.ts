@@ -98,7 +98,7 @@ export function ppoUpdateMicro(
       for (let k = 0; k < M; k++) {
         const i = idx[k]!;
         const isEvo = buf.space[i] === 1;
-        const maskBase = i * 16;
+        const maskBase = i * 24;
         const headOff = isEvo ? eOff : pOff;
         const headSize = isEvo ? net.heads[evoHi]!.size : net.heads[policyHi]!.size;
         const maskOffIn = isEvo ? 12 : 0;
@@ -167,8 +167,8 @@ export function ppoUpdateMicro(
 }
 
 /**
- * 宏网络更新：联合动作 = stance*108 + rally*12 + repro。
- * 头布局：0=战令(9)，1=集结(9)，2=繁衍(12, maskOff 0)，3=价值。
+ * 宏网络更新：联合动作 = ((stance*9 + rally)*12 + repro)*7 + tech。
+ * 头布局：0=战令(9)，1=集结(9)，2=繁衍(12, maskOff 0)，3=研发(7, maskOff 12)，4=价值。
  */
 export function ppoUpdateMacro(
   net: ActorCriticNet,
@@ -188,7 +188,7 @@ export function ppoUpdateMacro(
     const t = order[i]!; order[i] = order[j]!; order[j] = t;
   }
   const mb = Math.min(hyper.minibatch, N);
-  const sOff = net.headOffset[0]!, rOff = net.headOffset[1]!, pOff = net.headOffset[2]!, vOff = net.headOffset[3]!;
+  const sOff = net.headOffset[0]!, rOff = net.headOffset[1]!, pOff = net.headOffset[2]!, tOff = net.headOffset[3]!, vOff = net.headOffset[4]!;
   const H = net.headTotal;
   let stoppedEarly = false;
   let mPi = 0, mV = 0, mEnt = 0, mKl = 0, seen = 0;
@@ -204,19 +204,20 @@ export function ppoUpdateMacro(
       ws.dHeads.fill(0);
       const dHeads = ws.dHeads;
       let piLossSum = 0, vLossSum = 0, entSum = 0, klSum = 0;
-      const probsS = new Float32Array(9), probsR = new Float32Array(9), probsP = new Float32Array(12);
+      const probsS = new Float32Array(9), probsR = new Float32Array(9), probsP = new Float32Array(12), probsT = new Float32Array(7);
       for (let k = 0; k < M; k++) {
         const i = idx[k]!;
-        const maskBase = i * 16;
+        const maskBase = i * 24;
         const enc = buf.action[i]!;
-        const aS = Math.floor(enc / 108);
-        const rem = enc % 108;
-        const aR = Math.floor(rem / 12);
-        const aP = rem % 12;
+        const aT = enc % 7;
+        const aP = Math.floor(enc / 7) % 12;
+        const aR = Math.floor(enc / 84) % 9;
+        const aS = Math.floor(enc / 756);
         maskedSoftmaxInto(fwd.headOut, k * H + sOff, 9, null, 0, probsS, 0);
         maskedSoftmaxInto(fwd.headOut, k * H + rOff, 9, null, 0, probsR, 0);
         maskedSoftmaxInto(fwd.headOut, k * H + pOff, 12, buf.mask, maskBase, probsP, 0);
-        const lp = catLogProb(probsS, 0, aS) + catLogProb(probsR, 0, aR) + catLogProb(probsP, 0, aP);
+        maskedSoftmaxInto(fwd.headOut, k * H + tOff, 7, buf.mask, maskBase + 12, probsT, 0);
+        const lp = catLogProb(probsS, 0, aS) + catLogProb(probsR, 0, aR) + catLogProb(probsP, 0, aP) + catLogProb(probsT, 0, aT);
         const logpOld = buf.logp[i]!;
         const r = Math.exp(lp - logpOld);
         const A = buf.adv[i]!;
@@ -225,11 +226,11 @@ export function ppoUpdateMacro(
         const useUnclipped = u <= v;
         piLossSum += -Math.min(u, v);
         klSum += Math.max(0, logpOld - lp);
-        const ent = catEntropy(probsS, 0, 9) + catEntropy(probsR, 0, 9) + catEntropy(probsP, 0, 12);
+        const ent = catEntropy(probsS, 0, 9) + catEntropy(probsR, 0, 9) + catEntropy(probsP, 0, 12) + catEntropy(probsT, 0, 7);
         entSum += ent;
         const coef = useUnclipped ? -A * r : 0;
         const entC = hyper.entCoef;
-        // 三头梯度（熵项符号：d(-c·H)/dz_j = c·p_j·(log p_j + H)）
+        // 四头梯度（熵项符号：d(-c·H)/dz_j = c·p_j·(log p_j + H)）
         const hS = catEntropy(probsS, 0, 9);
         for (let j = 0; j < 9; j++) {
           const pj = probsS[j]!;
@@ -244,6 +245,11 @@ export function ppoUpdateMacro(
         for (let j = 0; j < 12; j++) {
           const pj = probsP[j]!;
           dHeads[k * H + pOff + j] = coef * ((j === aP ? 1 : 0) - pj) + entC * pj * (Math.log(Math.max(1e-12, pj)) + hP);
+        }
+        const hT = catEntropy(probsT, 0, 7);
+        for (let j = 0; j < 7; j++) {
+          const pj = probsT[j]!;
+          dHeads[k * H + tOff + j] = coef * ((j === aT ? 1 : 0) - pj) + entC * pj * (Math.log(Math.max(1e-12, pj)) + hT);
         }
         // 价值
         const vNew = fwd.headOut[k * H + vOff]!;

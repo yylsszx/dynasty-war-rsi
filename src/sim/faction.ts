@@ -1,4 +1,5 @@
 import type { FactionSeed } from '@/data/factions';
+import { TECH_CATEGORIES } from '@/data/techtree';
 
 /** 阵营运行时状态 */
 export class FactionState {
@@ -18,6 +19,13 @@ export class FactionState {
   lastOrder: string | null = null;
   /** 上一次繁衍菜单（供 obs/宏策略） */
   lastMenu: string[] | null = null;
+  /** 兵种科技：六系各阶（0..4）+ 研发方向（null=暂停，由宏观网络/玩家指定）。
+   * holdTicks>0 = 玩家手动接管研发方向（AI 宏决策不覆盖），逐 tick 递减。 */
+  tech: { tiers: Record<string, number>; focus: string | null; holdTicks: number } = {
+    tiers: Object.fromEntries(TECH_CATEGORIES.map((c) => [c, 0])),
+    focus: null,
+    holdTicks: 0,
+  };
 
   constructor(seed: FactionSeed) {
     this.id = seed.id;

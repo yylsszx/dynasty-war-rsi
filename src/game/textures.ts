@@ -2,27 +2,38 @@ import Phaser from 'phaser';
 import { UNIT_TYPES } from '@/data/units';
 import { BUILDING_TYPES } from '@/data/buildings';
 import { TERRAIN_TYPES, type TerrainId } from '@/data/terrains';
+import { FACTION_PALETTE } from '@/data/factions';
 
 /**
- * 程序化纹理图集 —— 零外部资产：单位字纹（白底供染色）、地形菱形、
- * 血条/耐力条、状态图标、投射物、选择环、集结旗等。
+ * 程序化纹理图集（俯视 2D 精美版）—— 零外部资产。
+ * 结构：白字字纹（叠加在彩色圆底上，忠实原版"彩圆白字"）+ 17 色阵营调色板
+ * 预烘焙圆底/箭矢/血条（Canvas 2D 渲染器不支持 tint，烘焙保证双渲染器一致）+
+ * 地形方格（棋盘微差 + 装饰）+ 圆环/图标/投射物等通用元素。
  */
 const CELL = 64;
 const GLYPH_COLS = 12;
 
 export interface AtlasFull {
   key: string;
-  frameOf: (name: string) => number;
-  glyphFrame: (letter: string) => number;
-  terrainFrame: (tid: string, checker: number) => number;
-  frames: Record<string, number>;
+  frameOf: (name: string) => string;
+  glyphFrame: (letter: string) => string;
+  terrainFrame: (tid: string, checker: number) => string;
+  frames: Record<string, string>;
+  /** 白字字纹（叠加在染色圆底上） */
+  letterFrame: (letter: string) => string;
+  /** 调色板索引 → 预烘焙彩色圆底帧 */
+  baseFrameOf: (paletteIdx: number) => string;
+  /** 调色板索引 → 预烘焙彩色箭矢帧 */
+  arrowFrameOf: (paletteIdx: number) => string;
+  /** 血量比例 → 血条帧 */
+  hpBarFrame: (frac: number) => string;
 }
 
 export function buildAtlas(scene: Phaser.Scene): AtlasFull {
   const letters = Object.keys(UNIT_TYPES).map((k) => UNIT_TYPES[k]!.letter);
   const uniqLetters = [...new Set(letters)];
-  const glyphRows = Math.ceil(uniqLetters.length / GLYPH_COLS);
-  const extraRows = 6; // 通用元素
+  const glyphRows = Math.ceil((uniqLetters.length + FACTION_PALETTE.length * 2 + 10) / GLYPH_COLS);
+  const extraRows = 9; // 通用元素
   const rows = glyphRows + extraRows;
   const W = GLYPH_COLS * CELL;
   const H = rows * CELL;
@@ -39,43 +50,111 @@ export function buildAtlas(scene: Phaser.Scene): AtlasFull {
   };
   const cellRect = (idx: number) => ({ x: (idx % GLYPH_COLS) * CELL, y: Math.floor(idx / GLYPH_COLS) * CELL });
 
-  // ——— 单位字纹（白圈白字，游戏内染色） ———
-  const glyphFrames: Record<string, number> = {};
-  for (const letter of uniqLetters) {
-    const idx = register(`glyph:${letter}`);
+  // ——— 颜色工具：调亮/调暗 ———
+  const shade = (hex: string, mul: number): string => {
+    const n = Phaser.Display.Color.HexStringToColor(hex);
+    const f = (v: number) => Math.max(0, Math.min(255, Math.round(v * mul)));
+    return `rgb(${f(n.red)},${f(n.green)},${f(n.blue)})`;
+  };
+
+  const at = (idx: number) => {
     const { x, y } = cellRect(idx);
     ctx.save();
     ctx.translate(x + CELL / 2, y + CELL / 2);
-    // 底圆（留透明，游戏内用 tint 染色叠加在白圆上）
-    const grad = ctx.createRadialGradient(0, -6, 4, 0, 0, 24);
-    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
-    grad.addColorStop(1, 'rgba(255,255,255,0.55)');
-    ctx.fillStyle = grad;
+    return () => ctx.restore();
+  };
+
+  // ——— 单位彩色圆底（调色板预烘焙：径向渐变 + 顶部高光 + 底部内阴影 + 亮描边） ———
+  const drawUnitBase = (c: CanvasRenderingContext2D, r: number, color: string) => {
+    const grad = c.createRadialGradient(-r * 0.25, -r * 0.35, r * 0.1, 0, 0, r);
+    grad.addColorStop(0, shade(color, 1.45));
+    grad.addColorStop(0.55, color);
+    grad.addColorStop(1, shade(color, 0.62));
+    c.fillStyle = grad;
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.fill();
+    // 底部内阴影（体积感）
+    c.save();
+    c.clip();
+    const sh = c.createRadialGradient(0, r * 0.55, r * 0.2, 0, r * 0.45, r * 1.05);
+    sh.addColorStop(0, 'rgba(0,0,0,0.26)');
+    sh.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = sh;
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.fill();
+    // 顶部高光
+    const gl = c.createRadialGradient(-r * 0.3, -r * 0.42, 0, -r * 0.3, -r * 0.42, r * 0.55);
+    gl.addColorStop(0, 'rgba(255,255,255,0.5)');
+    gl.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = gl;
+    c.beginPath();
+    c.arc(-r * 0.28, -r * 0.4, r * 0.5, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+    // 外描边（亮色）
+    c.strokeStyle = shade(color, 1.6);
+    c.lineWidth = Math.max(2, r * 0.1);
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.stroke();
+  };
+
+  const baseFrames: string[] = FACTION_PALETTE.map((color, i) => {
+    const idx = register(`base:${i}`);
+    const done = at(idx);
+    drawUnitBase(ctx, 25, color);
+    done();
+    return `base:${i}`;
+  });
+
+  const arrowFrames: string[] = FACTION_PALETTE.map((color, i) => {
+    const idx = register(`arrow:${i}`);
+    const done = at(idx);
+    ctx.strokeStyle = shade(color, 1.3);
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.arc(0, 0, 24, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = 2.5;
+    ctx.moveTo(-9, -3);
+    ctx.lineTo(9, 3);
     ctx.stroke();
-    ctx.fillStyle = '#14161c';
-    const fs = letter.length <= 1 ? 30 : letter.length === 2 ? 21 : 17;
-    ctx.font = `bold ${fs}px "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif`;
+    ctx.fillStyle = shade(color, 1.5);
+    ctx.beginPath();
+    ctx.arc(9, 3, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    done();
+    return `arrow:${i}`;
+  });
+
+  // ——— 白字字纹（深色描边，任意染色底上可读） ———
+  const letterFrames: Record<string, string> = {};
+  for (const letter of uniqLetters) {
+    const lidx = register(`letter:${letter}`);
+    const lr = cellRect(lidx);
+    ctx.save();
+    ctx.translate(lr.x + CELL / 2, lr.y + CELL / 2);
+    ctx.font = `bold ${letter.length <= 1 ? 30 : letter.length === 2 ? 21 : 16}px "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(20,22,28,0.85)';
+    ctx.lineWidth = 4;
+    ctx.strokeText(letter, 0, 1.5);
+    ctx.fillStyle = '#ffffff';
     ctx.fillText(letter, 0, 1.5);
     ctx.restore();
-    glyphFrames[letter] = idx;
+    letterFrames[letter] = `letter:${letter}`;
   }
 
-  // ——— 地形菱形 ———
-  const terrainFrames: Record<string, number> = {};
+  // ——— 地形方格（满幅 64×64，棋盘双色微差 + 装饰） ———
+  const terrainFrames: Record<string, string> = {};
   const terrainColors: Record<TerrainId, [string, string]> = {
-    plain: ['#1a2433', '#1d2939'],
-    forest: ['#1d3527', '#22402e'],
-    hill: ['#33301f', '#3d3926'],
-    river: ['#16303f', '#1b3a4d'],
-    building: ['#2b2f36', '#333841'],
-    swamp: ['#26251a', '#2e2d20'],
+    plain: ['#131c27', '#15202c'],
+    forest: ['#152619', '#182b1d'],
+    hill: ['#242213', '#2a2816'],
+    river: ['#10222e', '#132939'],
+    building: ['#1f2228', '#24272e'],
+    swamp: ['#1a1910', '#1e1d12'],
   };
   for (const tid of Object.keys(TERRAIN_TYPES) as TerrainId[]) {
     for (let checker = 0; checker < 2; checker++) {
@@ -83,85 +162,132 @@ export function buildAtlas(scene: Phaser.Scene): AtlasFull {
       const { x, y } = cellRect(idx);
       const [c1, c2] = terrainColors[tid]!;
       ctx.save();
-      ctx.translate(x + CELL / 2, y + CELL / 2);
-      const w = 124, h = 62;
-      ctx.beginPath();
-      ctx.moveTo(0, -h / 2);
-      ctx.lineTo(w / 2, 0);
-      ctx.lineTo(0, h / 2);
-      ctx.lineTo(-w / 2, 0);
-      ctx.closePath();
+      ctx.translate(x, y);
       ctx.fillStyle = checker === 0 ? c1 : c2;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      // 装饰
+      ctx.fillRect(0, 0, CELL, CELL);
+      // 细腻纹理（确定性装饰）
       ctx.clip();
       if (tid === 'forest') {
-        ctx.fillStyle = 'rgba(70,160,100,0.35)';
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < 5; i++) {
+          const px = 8 + ((i * 13 + checker * 7) % 48);
+          const py = 8 + ((i * 29 + checker * 11) % 48);
+          ctx.fillStyle = i % 2 ? 'rgba(64,150,96,0.30)' : 'rgba(40,110,72,0.34)';
           ctx.beginPath();
-          ctx.arc(-30 + i * 18, -6 + (i % 2) * 12, 7, 0, Math.PI * 2);
+          ctx.arc(px, py, 5 + ((i * 3) % 3), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(120,200,140,0.16)';
+          ctx.beginPath();
+          ctx.arc(px - 1.5, py - 1.5, 1.6, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (tid === 'hill') {
-        ctx.fillStyle = 'rgba(200,170,110,0.15)';
+        ctx.strokeStyle = 'rgba(200,170,110,0.13)';
+        ctx.lineWidth = 1.4;
+        for (let k = 0; k < 3; k++) {
+          ctx.beginPath();
+          ctx.ellipse(32, 34, 26 - k * 8, 12 - k * 3.5, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(230,200,140,0.10)';
         ctx.beginPath();
-        ctx.ellipse(0, 4, 40, 14, 0, 0, Math.PI * 2);
+        ctx.arc(32, 32, 3, 0, Math.PI * 2);
         ctx.fill();
       } else if (tid === 'river') {
-        ctx.strokeStyle = 'rgba(90,180,240,0.35)';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(-50, 6);
-        ctx.quadraticCurveTo(0, -10, 50, 8);
-        ctx.stroke();
+        ctx.strokeStyle = 'rgba(90,180,240,0.30)';
+        ctx.lineWidth = 2.2;
+        for (let k = 0; k < 3; k++) {
+          ctx.beginPath();
+          ctx.moveTo(-2, 14 + k * 18);
+          ctx.quadraticCurveTo(20, 8 + k * 18, 38, 15 + k * 18);
+          ctx.quadraticCurveTo(54, 21 + k * 18, 66, 14 + k * 18);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(160,220,255,0.18)';
+        for (let k = 0; k < 4; k++) {
+          ctx.beginPath();
+          ctx.arc(10 + k * 15, 26 + ((k * 23) % 26), 1.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (tid === 'swamp') {
-        ctx.fillStyle = 'rgba(120,140,70,0.25)';
+        for (let i = 0; i < 4; i++) {
+          const px = 10 + ((i * 21 + checker * 5) % 44);
+          const py = 12 + ((i * 27) % 40);
+          ctx.strokeStyle = 'rgba(130,150,80,0.20)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(px, py, 3 + (i % 2) * 2, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(90,110,60,0.12)';
         ctx.beginPath();
-        ctx.ellipse(-10, 2, 34, 12, 0, 0, Math.PI * 2);
+        ctx.ellipse(30, 34, 26, 13, 0.3, 0, Math.PI * 2);
         ctx.fill();
       } else if (tid === 'building') {
-        ctx.fillStyle = 'rgba(255,255,255,0.10)';
-        ctx.fillRect(-16, -14, 32, 26);
-        ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-        ctx.strokeRect(-16, -14, 32, 26);
+        const bw = 34, bh = 30;
+        ctx.fillStyle = 'rgba(255,255,255,0.05)';
+        ctx.fillRect(15, 17, bw, bh);
+        ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(15, 17, bw, bh);
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(15, 17 + bh, bw, 4);
+        ctx.strokeStyle = 'rgba(200,169,110,0.16)';
+        ctx.beginPath();
+        ctx.moveTo(13, 17); ctx.lineTo(32, 8); ctx.lineTo(51, 17);
+        ctx.stroke();
       }
       ctx.restore();
-      terrainFrames[`${tid}:${checker}`] = idx;
+      terrainFrames[`${tid}:${checker}`] = `terrain:${tid}:${checker}`;
     }
   }
 
   // ——— 通用元素 ———
-  const mkSimple = (name: string, draw: (c: CanvasRenderingContext2D) => void) => {
+  const mkSimple = (name: string, draw: (c: CanvasRenderingContext2D) => void): string => {
     const idx = register(name);
-    const { x, y } = cellRect(idx);
-    ctx.save();
-    ctx.translate(x + CELL / 2, y + CELL / 2);
+    const done = at(idx);
     draw(ctx);
-    ctx.restore();
-    return idx;
+    done();
+    return name;
   };
 
   const barBg = mkSimple('bar:bg', (c) => {
     c.fillStyle = 'rgba(0,0,0,0.62)';
     c.fillRect(-30, -3, 60, 6);
+    c.strokeStyle = 'rgba(255,255,255,0.10)';
+    c.lineWidth = 0.8;
+    c.strokeRect(-30, -3, 60, 6);
   });
-  const barHp = mkSimple('bar:hp', (c) => {
-    c.fillStyle = '#ffffff';
+  const hpGreen = mkSimple('bar:hp:green', (c) => {
+    const g = c.createLinearGradient(0, -3, 0, 3);
+    g.addColorStop(0, '#4fdc8b');
+    g.addColorStop(1, '#2a9d57');
+    c.fillStyle = g;
     c.fillRect(-30, -3, 60, 6);
   });
-  const barSt = mkSimple('bar:st', (c) => {
+  const hpOrange = mkSimple('bar:hp:orange', (c) => {
+    const g = c.createLinearGradient(0, -3, 0, 3);
+    g.addColorStop(0, '#f7b955');
+    g.addColorStop(1, '#c97f16');
+    c.fillStyle = g;
+    c.fillRect(-30, -3, 60, 6);
+  });
+  const hpRed = mkSimple('bar:hp:red', (c) => {
+    const g = c.createLinearGradient(0, -3, 0, 3);
+    g.addColorStop(0, '#f2705f');
+    g.addColorStop(1, '#b52f24');
+    c.fillStyle = g;
+    c.fillRect(-30, -3, 60, 6);
+  });
+  const barSt = mkSimple('bar:st:blue', (c) => {
     c.fillStyle = '#5dade2';
     c.fillRect(-30, -1.5, 60, 3);
   });
   const ringSel = mkSimple('ring:sel', (c) => {
     c.strokeStyle = '#ffe9a0';
     c.lineWidth = 2.5;
-    c.setLineDash([6, 5]);
+    c.setLineDash([7, 5]);
     c.beginPath();
-    c.ellipse(0, 4, 34, 17, 0, 0, Math.PI * 2);
+    c.arc(0, 0, 32, 0, Math.PI * 2);
     c.stroke();
     c.setLineDash([]);
   });
@@ -169,26 +295,35 @@ export function buildAtlas(scene: Phaser.Scene): AtlasFull {
     c.strokeStyle = 'rgba(255,255,255,0.55)';
     c.lineWidth = 2;
     c.beginPath();
-    c.ellipse(0, 3, 28, 14, 0, 0, Math.PI * 2);
+    c.arc(0, 0, 29, 0, Math.PI * 2);
     c.stroke();
   });
   const ringElite = mkSimple('ring:elite', (c) => {
     c.strokeStyle = '#ffd700';
     c.lineWidth = 2;
     c.beginPath();
-    c.ellipse(0, 4, 30, 15, 0, 0, Math.PI * 2);
+    c.arc(0, 0, 31, 0, Math.PI * 2);
+    c.stroke();
+    c.strokeStyle = 'rgba(255,215,0,0.45)';
+    c.lineWidth = 1;
+    c.beginPath();
+    c.arc(0, 0, 34.5, 0, Math.PI * 2);
     c.stroke();
   });
-  const projArrow = mkSimple('proj:arrow', (c) => {
-    c.strokeStyle = '#ffffff';
-    c.lineWidth = 2.4;
+  const shadow = mkSimple('unit:shadow', (c) => {
+    const g = c.createRadialGradient(0, 0, 2, 0, 0, 22);
+    g.addColorStop(0, 'rgba(0,0,0,0.42)');
+    g.addColorStop(0.7, 'rgba(0,0,0,0.22)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g;
     c.beginPath();
-    c.moveTo(-9, -3);
-    c.lineTo(9, 3);
-    c.stroke();
-    c.fillStyle = '#ffffff';
+    c.arc(0, 0, 22, 0, Math.PI * 2);
+    c.fill();
+  });
+  const flash = mkSimple('unit:flash', (c) => {
+    c.fillStyle = 'rgba(255,255,255,0.9)';
     c.beginPath();
-    c.arc(9, 3, 2, 0, Math.PI * 2);
+    c.arc(0, 0, 28, 0, Math.PI * 2);
     c.fill();
   });
   const projMagic = mkSimple('proj:magic', (c) => {
@@ -243,13 +378,6 @@ export function buildAtlas(scene: Phaser.Scene): AtlasFull {
     c.textBaseline = 'middle';
     c.fillText('♪', 0, 0);
   });
-  const iconShield = mkSimple('icon:shield', (c) => {
-    c.strokeStyle = 'rgba(255,255,255,0.8)';
-    c.lineWidth = 2;
-    c.beginPath();
-    c.ellipse(0, 4, 30, 15, 0, 0, Math.PI * 2);
-    c.stroke();
-  });
   const dot = mkSimple('dot', (c) => {
     c.fillStyle = '#ffffff';
     c.beginPath();
@@ -273,6 +401,8 @@ export function buildAtlas(scene: Phaser.Scene): AtlasFull {
   });
   const star = mkSimple('pip:star', (c) => {
     c.fillStyle = '#ffd700';
+    c.strokeStyle = 'rgba(120,80,0,0.55)';
+    c.lineWidth = 0.8;
     c.beginPath();
     for (let i = 0; i < 5; i++) {
       const a = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
@@ -282,6 +412,14 @@ export function buildAtlas(scene: Phaser.Scene): AtlasFull {
     }
     c.closePath();
     c.fill();
+    c.stroke();
+  });
+  const ringSpawn = mkSimple('ring:spawn', (c) => {
+    c.strokeStyle = 'rgba(255,235,170,0.9)';
+    c.lineWidth = 2.4;
+    c.beginPath();
+    c.arc(0, 0, 20, 0, Math.PI * 2);
+    c.stroke();
   });
 
   // 注册纹理与帧
@@ -295,10 +433,25 @@ export function buildAtlas(scene: Phaser.Scene): AtlasFull {
   });
   return {
     key: 'atlas',
-    frameOf: (name: string) => frameNames.indexOf(name),
-    glyphFrame: (letter: string) => glyphFrames[letter] ?? glyphFrames['S']!,
+    frameOf: (name: string) => name,
+    glyphFrame: (letter: string) => letterFrames[letter] ?? letterFrames['S']!,
     terrainFrame: (tid: string, checker: number) => terrainFrames[`${tid}:${checker}`] ?? terrainFrames['plain:0']!,
-    frames: { barBg, barHp, barSt, ringSel, ringAura, ringElite, projArrow, projMagic, projHeal, projLob, iconBurn, iconFreeze, iconDance, iconShield, dot, flag, star },
+    letterFrame: (letter: string) => letterFrames[letter] ?? letterFrames['S']!,
+    baseFrameOf: (paletteIdx: number) => baseFrames[Math.max(0, Math.min(baseFrames.length - 1, paletteIdx))],
+    arrowFrameOf: (paletteIdx: number) => arrowFrames[Math.max(0, Math.min(arrowFrames.length - 1, paletteIdx))],
+    hpBarFrame: (frac: number) => (frac > 0.5 ? hpGreen : frac > 0.25 ? hpOrange : hpRed),
+    // 键与注册名（冒号风格）严格一致 —— views/layers 以此查询；驼峰为兼容别名
+    frames: {
+      'bar:bg': barBg, 'bar:hp': hpGreen, 'bar:st': barSt,
+      'ring:sel': ringSel, 'ring:aura': ringAura, 'ring:elite': ringElite, 'ring:spawn': ringSpawn,
+      'unit:shadow': shadow, 'unit:flash': flash,
+      'proj:arrow': arrowFrames[0]!, 'proj:magic': projMagic, 'proj:heal': projHeal, 'proj:lob': projLob,
+      'icon:burn': iconBurn, 'icon:freeze': iconFreeze, 'icon:dance': iconDance,
+      'rally:flag': flag, 'pip:star': star, dot,
+      barBg, barHp: hpGreen, barSt, ringSel, ringAura, ringElite, ringSpawn,
+      projArrow: arrowFrames[0]!, projMagic, projHeal, projLob,
+      iconBurn, iconFreeze, iconDance, flag, star, shadow, flash,
+    },
   };
 }
 

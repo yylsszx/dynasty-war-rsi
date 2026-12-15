@@ -3,12 +3,14 @@ import type { FactionState } from '@/sim/faction';
 import { UNIT_TYPES } from '@/data/units';
 import { ORDERS } from '@/data/strategies';
 import { CONFIG } from '@/config/constants';
+import { TECH_CATEGORIES, TECH_MAX_TIER, TECH_TIER_COST } from '@/data/techtree';
 
 /**
- * 统帅观测（136 维）—— RSI 宏观网络的眼睛：己方构成/经济/建筑/领地/敌方威胁/
- * 战令状态/繁衍菜单特征。菜单候选与亲本旗标让网络“看得见”抽卡池。
+ * 统帅观测（150 维）—— RSI 宏观网络的眼睛：己方构成/经济/建筑/领地/敌方威胁/
+ * 战令状态/繁衍菜单特征 + 科技树状态（六系阶数/可研发性/研发方向/敌方科技差）。
+ * 菜单候选与亲本旗标让网络“看得见”抽卡池；科技位让网络统筹“爆兵 vs 攀科技”。
  */
-export const MACRO_OBS_DIM = 136;
+export const MACRO_OBS_DIM = 150;
 
 const CATS = ['infantry', 'cavalry', 'archery', 'magic', 'special', 'elite', 'nature', 'abyss', 'magma', 'void', 'player'];
 
@@ -134,4 +136,26 @@ export function buildMacroObs(
   out[131] = Math.min(1, b.ledger.stats.reproductions / 50);
   out[132] = Math.min(1, (b.ledger.stats.killsBy[fid] ?? 0) / 50);
   out[133] = Math.min(1, (b.ledger.stats.deathsBy[fid] ?? 0) / 50);
+
+  // 科技树 (136-149)
+  // 六系阶数 (136-141)
+  for (let i = 0; i < 6; i++) {
+    out[136 + i] = (f.tech.tiers[TECH_CATEGORIES[i]!] ?? 0) / TECH_MAX_TIER;
+  }
+  // 六系下一阶可负担性（满阶为0） (142-147)
+  for (let i = 0; i < 6; i++) {
+    const tier = f.tech.tiers[TECH_CATEGORIES[i]!] ?? 0;
+    out[142 + i] = tier >= TECH_MAX_TIER ? 0 : (f.biomass >= TECH_TIER_COST[tier]! ? 1 : 0);
+  }
+  // 当前研发方向（0=暂停）(148)
+  out[148] = f.tech.focus ? (TECH_CATEGORIES.indexOf(f.tech.focus as (typeof TECH_CATEGORIES)[number]) + 1) / 6 : 0;
+  // 敌方科技领先度（最强敌六系总阶差 / 12）(149)
+  let enemyTech = -Infinity;
+  for (const other of b.factions) {
+    if (other.id === fid || other.wild || other.player) continue;
+    const s = TECH_CATEGORIES.reduce((acc, c) => acc + (other.tech.tiers[c] ?? 0), 0);
+    if (s > enemyTech) enemyTech = s;
+  }
+  const myTechSum = TECH_CATEGORIES.reduce((acc, c) => acc + (f.tech.tiers[c] ?? 0), 0);
+  out[149] = Math.max(-1, Math.min(1, (enemyTech === -Infinity ? 0 : enemyTech - myTechSum) / 12));
 }

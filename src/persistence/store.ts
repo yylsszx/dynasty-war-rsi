@@ -1,8 +1,10 @@
 import type { BrainFile } from '@/rl/serialize';
+import { validateCustomMap, type CustomMapData } from '@/data/custommaps';
 
-/** 本地持久化（设置 + 大脑权重），导出/导入为 JSON 文件 */
+/** 本地持久化（设置 + 大脑权重 + 自定义地图），导出/导入为 JSON 文件 */
 const SETTINGS_KEY = 'dwr.settings.v1';
 const BRAIN_KEY = 'dwr.brain.v1';
+const MAPS_KEY = 'dwr.custommaps.v1';
 
 export interface AppSettings {
   stableMode: boolean;
@@ -61,6 +63,38 @@ export function loadBrainLocal(): { micro: BrainFile; macro: BrainFile } | null 
 
 export function clearBrainLocal() {
   try { localStorage.removeItem(BRAIN_KEY); } catch { /* ignore */ }
+}
+
+// ———— 自定义地图库 ————
+
+export function loadCustomMaps(): CustomMapData[] {
+  try {
+    const raw = localStorage.getItem(MAPS_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw) as unknown[];
+    if (!Array.isArray(arr)) return [];
+    return arr.map(validateCustomMap).filter((m): m is CustomMapData => !!m);
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomMaps(maps: CustomMapData[]) {
+  try { localStorage.setItem(MAPS_KEY, JSON.stringify(maps)); } catch { /* 配额溢出静默 */ }
+}
+
+export function upsertCustomMap(m: CustomMapData): CustomMapData[] {
+  const maps = loadCustomMaps();
+  const i = maps.findIndex((x) => x.createdAt === m.createdAt);
+  if (i >= 0) maps[i] = m; else maps.push(m);
+  saveCustomMaps(maps);
+  return maps;
+}
+
+export function deleteCustomMap(createdAt: number): CustomMapData[] {
+  const maps = loadCustomMaps().filter((m) => m.createdAt !== createdAt);
+  saveCustomMaps(maps);
+  return maps;
 }
 
 export function downloadJson(obj: unknown, filename: string) {

@@ -14,11 +14,13 @@ import { Rng } from '@/core/rng';
 import { INITIAL_FACTIONS, RULER_NAMES, type FactionSeed } from '@/data/factions';
 import { UNIT_CATEGORIES, WILD_CATEGORY_IDS } from '@/data/categories';
 import { UNIT_TYPES } from '@/data/units';
+import { TECH_CAT_NAMES } from '@/data/techtree';
 import { BUILDING_TYPES, type BuildingType } from '@/data/buildings';
 import { CONFIG, ENGINE } from '@/config/constants';
 import { BattleScene } from '@/game/scene';
 import { DomJoysticks } from '@/game/controls';
 import { loadSettings, saveSettings, saveBrainLocal, loadBrainLocal, clearBrainLocal, type AppSettings } from '@/persistence/store';
+import type { CustomMapData } from '@/data/custommaps';
 
 /** 渲染器选择：SwiftShader/软件渲染 → Canvas 2D（无头与低端设备稳妥），否则 WebGL */
 function pickRenderer(): number {
@@ -62,6 +64,8 @@ export class App {
   mechDashCd = 0;
   customFactions: FactionSeed[] = [];
   mapId = 'random';
+  /** 当前对局的自定义地图（地图工坊试玩时设置；换内置图时清空） */
+  customMap: CustomMapData | null = null;
   battleNo = 0;
   recorder: RecorderHooks | null = null;
   private updateRng = new Rng(0xA11CE);
@@ -84,18 +88,19 @@ export class App {
   }
 
   async init() {
-    // 1) 权重：localStorage > 预训练 > 全新
+    // 1) 权重：localStorage > 预训练 > 全新（维度不兼容时自动降级并清理）
     const local = loadBrainLocal();
-    if (local) {
-      this.loadBrainFiles(local.micro, local.macro);
-    } else {
+    let loaded = false;
+    if (local) loaded = this.loadBrainFiles(local.micro, local.macro);
+    if (!loaded) {
       const pre = await loadPretrained();
-      if (pre) {
-        this.loadBrainFiles(pre.micro, pre.macro);
+      if (pre && this.loadBrainFiles(pre.micro, pre.macro)) {
         // 预训练权重直接立为冠军
         this.brain.promote(`出厂策略（${pre.micro.meta.updates} 次更新）`);
+        loaded = true;
       }
     }
+    if (local && !loaded) clearBrainLocal(); // 陈旧权重清理
     // 2) Phaser（WebGL 启动看门狗：异常环境自动回退 Canvas）
     this.createGame(pickRenderer());
     await new Promise<void>((resolve) => {
@@ -148,6 +153,8 @@ export class App {
   // ————————————————— 大脑权重 —————————————————
 
   loadBrainFiles(microFile: BrainFile, macroFile: BrainFile): boolean {
+    // 维度/头部结构守卫：不兼容的旧权重直接拒绝（避免静默错乱）
+    if (microFile.net.inDim !== MICRO_OBS_DIM || macroFile.net.inDim !== MACRO_OBS_DIM) return false;
     const mNet = rebuildNet(microFile.net);
     const mNorm = normFrom(microFile.net.norm, MICRO_OBS_DIM);
     const aNet = rebuildNet(macroFile.net);
@@ -205,14 +212,16 @@ export class App {
     return (this.battle?.factions ?? []).filter((f) => !f.wild && !f.player);
   }
 
-  newBattle(mapId = this.mapId) {
+  newBattle(mapId = this.mapId, customMap?: CustomMapData) {
     this.mapId = mapId;
+    this.customMap = customMap ?? null;
     const seeds: FactionSeed[] = [...INITIAL_FACTIONS, ...this.customFactions];
     this.battleEvents = new EventSink();
     this.battleEvents.particleQuota = this.settings.particles;
     const b = new Battle({
       seed: (Date.now() % 100000) * 1000 + this.battleNo,
       mapId,
+      customMap: customMap ?? undefined,
       factionSeeds: seeds,
       events: this.battleEvents,
     });
@@ -329,10 +338,14 @@ export class App {
       this.ui.onBattleStateChange();
       return;
     }
-    // 召唤
+    // 召唤（科技门槛：未解锁兵种拦截并提示）
     const fid = WILD_CATEGORY_IDS.includes(this.selectedCategory as (typeof WILD_CATEGORY_IDS)[number])
       ? this.selectedCategory : this.selectedFactionId;
-    const u = this.battle.spawnUnit(fid, this.selectedUnit, x, y);
+    if (!this.battle.techUnlocked(fid, this.selectedUnit)) {
+      this.ui.onToast('军备未解锁 —— 在指挥台「科技」页研发对应兵系');
+      return;
+    }
+    const u = this.battle.spawnUnit(fid, this.selectedUnit, x, y, true);
     if (!u) { this.ui.onToast('兵力已满！'); return; }
     const color = this.battle.factionColor(fid);
     this.battleEvents?.emit({ t: 'particle', x: u.x, y: u.y, color, speed: 2, life: 12, size: 3, count: 6 });
@@ -372,6 +385,22 @@ export class App {
     const ok = cmd.useStrategicOrder(orderId as never, this.battle, false);
     if (ok) f.lastOrder = orderId;
     else this.ui.onToast('战令冷却中…');
+  }
+
+  /** 指定当前阵营的研发方向（null=暂停研发）；手动接管 60 秒（12 个宏观拍）内 AI 不覆盖 */
+  setTechFocus(category: string | null) {
+    if (!this.battle) return;
+    const f = this.battle.factionState(this.selectedFactionId);
+    if (f.wild || f.player) return;
+    f.tech.focus = category;
+    f.tech.holdTicks = category ? 12 : 0;
+    this.ui.onBattleStateChange();
+    if (category) {
+      const nm = TECH_CAT_NAMES[category as keyof typeof TECH_CAT_NAMES] ?? category;
+      this.ui.onToast(`研发方向已接管：${nm}军备（60 秒）`);
+    } else {
+      this.ui.onToast('研发已暂停（AI 将于下一拍恢复自主决断）');
+    }
   }
 
   toggleManaged(fid: string) {

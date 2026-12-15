@@ -78,6 +78,7 @@ export class Trainer {
       factionSeeds: INITIAL_FACTIONS,
       events: new NullSink(),
       maxUnits: this.opts.maxUnits,
+      rewardStyle: this.brain.rewardStyle,
     });
     const hooks = this.brain.battleHooksFor(b, 'train', (slot + 1) * 1_000_000);
     this.episodeCounter++;

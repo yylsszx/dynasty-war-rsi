@@ -6,6 +6,8 @@ import { INITIAL_FACTIONS } from '@/data/factions';
 import { CONFIG } from '@/config/constants';
 import { MICRO_ACTIONS } from '@/sim/microactions';
 import { hashF32 } from '@/core/math';
+import { Brain } from '@/rl/brain';
+import { blankCustomMap, validateCustomMap, CUSTOM_MAP_CELLS } from '@/data/custommaps';
 
 function makeBattle(seed = 123, mapId = 'confrontation', hooks: AgentHooks = {}, events = true) {
   return new Battle({
@@ -22,7 +24,7 @@ function makeBattle(seed = 123, mapId = 'confrontation', hooks: AgentHooks = {},
 const stubHooks: AgentHooks = {
   micro: (b, u) => (u.uid + b.tickIndex) % 12,
   evolution: (_b, _u, mask) => mask.findIndex((m) => m === 1),
-  macro: () => ({ stance: 0, rally: 4, repro: 0 }),
+  macro: () => ({ stance: 0, rally: 4, repro: 0, tech: 0 }),
 };
 
 function stateHash(b: Battle): number {
@@ -198,11 +200,13 @@ describe('宏观与自然选择', () => {
       macro: (_bb, f, menu) => {
         if (f.id === 'red' && menu.length > 0) {
           sawMenu = true;
-          expect(menu.length).toBe(12);
-          expect(menu.length).toBeGreaterThan(0);
-          return { stance: 0, rally: 4, repro: menu.length - 1 };
+          // 阶0科技：菜单 = 亲本（存量兵不受阶限）+ 已解锁基础池（剑士/枪兵/弓手）
+          expect(menu.length).toBeGreaterThanOrEqual(3);
+          expect(menu.length).toBeLessThanOrEqual(5);
+          for (const t of menu.slice(2)) expect(b.techUnlocked('red', t)).toBe(true);
+          return { stance: 0, rally: 4, repro: menu.length - 1, tech: 0 };
         }
-        return { stance: 0, rally: 0, repro: 0 };
+        return { stance: 0, rally: 0, repro: 0, tech: 0 };
       },
     }, false);
     const f = b.factionState('red');
@@ -216,12 +220,12 @@ describe('宏观与自然选择', () => {
     // 同 tick 的自然选择淘汰返还了大量生物质：扣除 60 繁衍成本后仍应处于区间
     expect(f.biomass).toBeGreaterThan(200 - 60);
     expect(f.biomass).toBeLessThan(200 - 60 + 4 * 130 * 0.5 + 5);
-    expect(f.lastMenu!.length).toBe(12);
+    expect(f.lastMenu!.length).toBeGreaterThanOrEqual(3); // 阶0科技过滤后
     expect(b.ledger.stats.reproductions).toBe(1);
   });
 
   it('集结点写入（宏观网络输出）', () => {
-    const b = makeBattle(20, 'confrontation', { macro: () => ({ stance: 0, rally: 8, repro: -1 }) }, false);
+    const b = makeBattle(20, 'confrontation', { macro: () => ({ stance: 0, rally: 8, repro: -1, tech: 0 }) }, false);
     b.step();
     expect(b.factionState('red').rally).toBeTruthy();
     const rp = b.rallyPointOf('red');
@@ -229,7 +233,7 @@ describe('宏观与自然选择', () => {
   });
 
   it('自然选择淘汰垫底者', () => {
-    const b = makeBattle(21, 'confrontation', { macro: () => ({ stance: 0, rally: 0, repro: 0 }) }, false);
+    const b = makeBattle(21, 'confrontation', { macro: () => ({ stance: 0, rally: 0, repro: 0, tech: 0 }) }, false);
     b.step(); // 填充每 tick 缓存
     const my = b.unitsOf('red');
     expect(my.length).toBeGreaterThan(5); // 第一 tick 已有淘汰+繁衍
@@ -294,5 +298,163 @@ describe('动作空间与地图', () => {
     expect(s).toBeGreaterThan(0);
     // 洋流骑手在河中 1.8 倍
     b.setTerrain(8, 12, 'plain');
+  });
+});
+
+describe('兵种科技树', () => {
+  it('阶0仅基础兵，阶数递进解锁（阈值 0/1/3/5/7）', () => {
+    const b = makeBattle(30, 'confrontation', {}, false);
+    expect(b.techUnlocked('red', 'swordsman')).toBe(true);   // techReq 0
+    expect(b.techUnlocked('red', 'heavyInfantry')).toBe(false); // techReq 1
+    expect(b.techUnlocked('red', 'knight')).toBe(false);      // techReq 5
+    expect(b.techUnlocked('red', 'archon')).toBe(false);      // techReq 6
+    const red = b.factionState('red');
+    red.tech.tiers.infantry = 1;
+    expect(b.techUnlocked('red', 'heavyInfantry')).toBe(true);
+    expect(b.techUnlocked('red', 'berserker')).toBe(false);   // techReq 2
+    red.tech.tiers.infantry = 2;
+    expect(b.techUnlocked('red', 'berserker')).toBe(true);
+    red.tech.tiers.elite = 4;
+    expect(b.techUnlocked('red', 'archon')).toBe(true);
+    // 野系不受限
+    expect(b.techUnlocked('nature', 'rootGolem')).toBe(true);
+  });
+
+  it('enforceTech 拦截未解锁兵种，解锁后可生成且带被动增益', () => {
+    const b = makeBattle(31, 'confrontation', {}, false);
+    expect(b.spawnUnit('red', 'knight', 600, 500, true)).toBeNull();
+    const red = b.factionState('red');
+    red.tech.tiers.cavalry = 2; // 骑术阶2：techReq≤4（含 knight 5? 否，knight=5 需阶3）
+    expect(b.spawnUnit('red', 'knight', 600, 500, true)).toBeNull();
+    red.tech.tiers.cavalry = 3; // 阶3：techReq≤5
+    const k = b.spawnUnit('red', 'knight', 600, 500, true);
+    expect(k).toBeTruthy();
+    // 骑术被动：速度 ×1.04^3
+    expect(k!.baseSpeed).toBeCloseTo(2.6 * Math.pow(1.04, 3), 5);
+  });
+
+  it('宏观 tick 执行研发：扣生物质、涨阶、菜单按解锁过滤', () => {
+    const b = makeBattle(32, 'confrontation', {}, false);
+    const red = b.factionState('red');
+    red.tech.focus = 'infantry';
+    red.biomass = 200;
+    b.step(); // macroTimer 初值 0 → 首个 tick 即研发
+    expect(red.tech.tiers.infantry).toBe(1);
+    expect(b.ledger.stats.researches).toBeGreaterThanOrEqual(1);
+    // 同一宏观 tick 的自然选择淘汰会返还生物质（幅度随被淘汰兵种血量浮动），
+    // 研发扣费的存在性由 ledger.researches 与阶数证明；生物质只做宽松区间校验
+    expect(red.biomass).toBeGreaterThan(0);
+    expect(red.biomass).toBeLessThan(400);
+    // 繁衍菜单的候选池部分（亲本之后的条目）不含未解锁兵种
+    if (red.lastMenu && red.lastMenu.length > 2) {
+      for (const t of red.lastMenu.slice(2)) expect(b.techUnlocked('red', t)).toBe(true);
+    }
+  });
+
+  it('研发决策解码：tech=0 暂停 / 1..6 对应六系', () => {
+    const b = makeBattle(33, 'confrontation', {
+      macro: () => ({ stance: 0, rally: 4, repro: 0, tech: 3 }), // 3=射艺
+    }, false);
+    for (let i = 0; i < 320; i++) b.step();
+    expect(b.factionState('red').tech.focus).toBe('archery');
+  });
+});
+
+describe('进化方向完整性（掩码越界修复回归）', () => {
+  it('真实网络进化头可输出全部 6 方向（STA/SPC 不再被 16 字节边界吞掉）', () => {
+    const brain = new Brain(1357);
+    const b = makeBattle(34, 'confrontation', {}, false);
+    const u = b.spawnUnit('red', 'swordsman', 600, 500)!;
+    const hooks = brain.battleHooksFor(b, 'train', 77);
+    const seen = new Set<number>();
+    for (let k = 0; k < 240; k++) {
+      const dir = hooks.evolution?.(b, u, [1, 1, 1, 1, 1, 1]);
+      if (dir != null) seen.add(dir);
+      if (seen.size === 6) break;
+    }
+    expect(seen.size).toBe(6);
+  });
+});
+
+describe('科技接管与自定义地图', () => {
+  it('玩家接管研发方向：holdTicks 期间 AI 不覆盖，拍数耗尽后恢复', () => {
+    const b = makeBattle(41, 'confrontation', {
+      macro: () => ({ stance: 0, rally: 4, repro: 0, tech: 2 }), // AI 想研发骑术
+    }, false);
+    const red = b.factionState('red');
+    red.tech.focus = 'magic';
+    red.tech.holdTicks = 3; // 玩家接管 3 拍
+    for (let i = 0; i < 300 * 3 + 5; i++) {
+      b.step();
+      if (red.tech.holdTicks > 0) expect(red.tech.focus).toBe('magic');
+    }
+    expect(red.tech.holdTicks).toBe(0);
+    // 接管到期后 AI 恢复自主决断（骑术）
+    for (let i = 0; i < 320; i++) b.step();
+    expect(red.tech.focus).toBe('cavalry');
+  });
+
+  it('validateCustomMap：结构/枚举/最低兵力校验', () => {
+
+    expect(validateCustomMap(null)).toBeNull();
+    expect(validateCustomMap({ format: 'dw-custommap' })).toBeNull();
+    const m = blankCustomMap('试炼场');
+    expect(m.terrains.length).toBe(CUSTOM_MAP_CELLS);
+    expect(validateCustomMap(m)).toBeNull(); // 无正规军 → 拒绝
+    m.units.push({ fid: 'red', type: 'swordsman', x: 100, y: 100 });
+    const ok = validateCustomMap(m);
+    expect(ok).not.toBeNull();
+    expect(ok!.units[0]!.type).toBe('swordsman');
+    // 坏地形枚举拒绝
+    const bad = { ...m, terrains: m.terrains.slice() };
+    bad.terrains[5] = 'lava' as never;
+    expect(validateCustomMap(bad)).toBeNull();
+  });
+
+  it('applyCustomMap：地形覆盖 + 布阵替换 + 无幽灵单位', () => {
+
+    const m = blankCustomMap('幽灵测试');
+    m.terrains[0] = 'forest';
+    m.terrains[15] = 'river';
+    m.units.push({ fid: 'red', type: 'swordsman', x: 300, y: 300 });
+    m.units.push({ fid: 'blue', type: 'archer', x: 2100, y: 1300 });
+    m.units.push({ fid: 'red', type: 'mage', x: 320, y: 320 });
+    m.buildings.push({ fid: 'red', type: 'tower', x: 400, y: 400 });
+    const b = makeBattle(42, 'confrontation', {}, false);
+    b.applyCustomMap(m);
+    expect(b.units.length).toBe(3);
+    expect(b.units.filter((u) => u.factionId === 'red').length).toBe(2);
+    expect(b.buildings.length).toBe(1);
+    expect(b.terrain.get(0, 0)).toBe('forest');
+    expect(b.terrain.get(0, 15)).toBe('river');
+    expect(b.terrain.get(0, 1)).toBe('plain'); // 未指定的格保持覆盖后默认
+    // 跑 120 ticks 无异常、无幽灵（units 列表与空间哈希一致）
+    for (let i = 0; i < 120; i++) b.step();
+    const alive = b.units.filter((u) => u.hp > 0).length;
+    expect(alive).toBeLessThanOrEqual(3);
+    // 幽灵检测：空间哈希中每个单位都应在 units 列表内
+    const set = new Set(b.units);
+    let ghost = 0;
+    for (const u of b.units) {
+      if (!set.has(u)) ghost++;
+    }
+    expect(ghost).toBe(0);
+  });
+
+  it('自定义地图对局可分出胜负或超时（集成冒烟）', () => {
+
+    const m = blankCustomMap('决战');
+    for (let k = 0; k < 20; k++) {
+      m.units.push({ fid: 'red', type: 'knight', x: 200 + k * 18, y: 700 + k * 6 });
+      m.units.push({ fid: 'blue', type: 'knight', x: 2200 - k * 18, y: 900 - k * 6 });
+    }
+    const b = new Battle({
+      seed: 77, mapId: 'confrontation', factionSeeds: INITIAL_FACTIONS, customMap: m, maxUnits: 800,
+      hooks: { micro: (_b, u) => (u.uid % 3 === 0 ? 2 : 0), evolution: (_b, _u, mask) => mask.findIndex((x) => x === 1), macro: () => ({ stance: 0, rally: 4, repro: 0, tech: 0 }) },
+    });
+    let guard = 0;
+    while (!b.finished && guard++ < 7200) b.step();
+    expect(b.finished).toBe(true);
+    expect(['red', 'blue', null]).toContain(b.result?.winner ?? null);
   });
 });

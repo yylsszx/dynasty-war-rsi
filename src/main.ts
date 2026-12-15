@@ -8,6 +8,7 @@ import { initReport } from '@/ui/report';
 import { initTraining } from '@/ui/training';
 import { initCodex } from '@/ui/codex';
 import { initSettings } from '@/ui/settings';
+import { initEditor } from '@/ui/editor';
 
 async function boot() {
   const loadingText = document.getElementById('loading-text')!;
@@ -23,14 +24,15 @@ async function boot() {
   (window as unknown as { __app: App }).__app = app; // E2E / 调试钩子
 
   setProgress(0.55, '正在点兵布阵…');
-  initDock(app);
-  initHud(app);
+  const dock = initDock(app);
+  const hud = initHud(app);
   const rail = initRail(app);
   const inspector = initInspector(app);
   initReport(app);
   initTraining(app);
   initCodex();
   initSettings(app);
+  initEditor(app);
 
   // 主菜单
   document.getElementById('menu-battle')!.addEventListener('click', () => {
@@ -38,9 +40,10 @@ async function boot() {
     app.newBattle(app.mapId);
   });
   document.getElementById('menu-training')!.addEventListener('click', () => showScreen('training'));
+  document.getElementById('menu-editor')!.addEventListener('click', () => showScreen('editor'));
   document.getElementById('menu-codex')!.addEventListener('click', () => showScreen('codex'));
   document.getElementById('menu-settings')!.addEventListener('click', () => showScreen('settings'));
-  document.getElementById('app-version')!.textContent = 'v1.0.0 · RSI';
+  document.getElementById('app-version')!.textContent = 'v1.2.0 · RSI 2D';
 
   app.ui.onBrainInfo();
 
@@ -51,6 +54,8 @@ async function boot() {
     const dt = Math.min(50, now - last);
     last = now;
     if (!document.getElementById('screen-battle')!.classList.contains('hidden')) {
+      hud.tick(dt);
+      dock.tick(dt);
       rail.tick(dt);
       inspector.tick(dt);
       app.mechFrameTick(dt / 1000);

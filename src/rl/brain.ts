@@ -11,11 +11,13 @@ import { Rng } from '@/core/rng';
 import type { AgentHooks, Battle } from '@/sim/battle';
 import type { FactionState } from '@/sim/faction';
 import type { SimUnit } from '@/sim/unit';
+import type { RewardStyle } from '@/sim/ledger';
+import { TECH_CATEGORIES, TECH_MAX_TIER } from '@/data/techtree';
 
 /**
  * RSI 大脑 —— 双层自学习核心：
  *   微观网络（120→128→128→[策略12|价值1|进化6]）
- *   宏观网络（136→128→128→[战令9|集结9|繁衍12|价值1]）
+ *   宏观网络（150→128→128→[战令9|集结9|繁衍12|研发7|价值1]）
  * 含：观测归一化、轨迹记录（Recorder）、PPO 在线更新、冠军晋级（league 见 rl/league.ts）。
  */
 
@@ -25,11 +27,13 @@ export interface PolicyBundle {
   scratch: SingleScratch;
   obsRaw: Float32Array;
   obsNorm: Float32Array;
+  /** 24 字节：微[0..11]策略 [12..17]进化；宏[0..11]繁衍 [12..18]研发 */
   mask16: Uint8Array;
   probs: Float32Array;
   _pS?: Float32Array;
   _pR?: Float32Array;
   _pP?: Float32Array;
+  _pT?: Float32Array;
 }
 
 export function makeBundle(net: ActorCriticNet, dim: number, _seed: number): PolicyBundle {
@@ -39,7 +43,7 @@ export function makeBundle(net: ActorCriticNet, dim: number, _seed: number): Pol
     scratch: new SingleScratch(),
     obsRaw: new Float32Array(dim),
     obsNorm: new Float32Array(dim),
-    mask16: new Uint8Array(16),
+    mask16: new Uint8Array(24),
     probs: new Float32Array(64),
   };
 }
@@ -97,9 +101,9 @@ export function actEvolution(
 // ————————————————— 宏观决策 —————————————————
 
 export interface MacroActResult {
-  stance: number; rally: number; repro: number;
+  stance: number; rally: number; repro: number; tech: number;
   logp: number; value: number;
-  probsS: Float32Array; probsR: Float32Array; probsP: Float32Array;
+  probsS: Float32Array; probsR: Float32Array; probsP: Float32Array; probsT: Float32Array;
 }
 
 export function actMacro(
@@ -117,27 +121,37 @@ export function actMacro(
   const sOff = bundle.net.headOffset[0]!;
   const rOff = bundle.net.headOffset[1]!;
   const pOff = bundle.net.headOffset[2]!;
-  const vOff = bundle.net.headOffset[3]!;
-  // 繁衍菜单掩码
+  const tOff = bundle.net.headOffset[3]!;
+  const vOff = bundle.net.headOffset[4]!;
+  // 掩码：[0..11] 繁衍菜单；[12..18] 研发（0=暂停，1..6=六系，满阶掩除）
   bundle.mask16.fill(0);
   const menuLen = Math.min(12, menu.length);
   for (let i = 0; i < menuLen; i++) bundle.mask16[i] = 1;
+  bundle.mask16[12] = 1;
+  for (let i = 0; i < 6; i++) {
+    const cat = TECH_CATEGORIES[i]!;
+    bundle.mask16[13 + i] = (f.tech.tiers[cat] ?? 0) < TECH_MAX_TIER ? 1 : 0;
+  }
   const bufS = bundle._pS ?? (bundle._pS = new Float32Array(9));
   const bufR = bundle._pR ?? (bundle._pR = new Float32Array(9));
   const bufP = bundle._pP ?? (bundle._pP = new Float32Array(12));
+  const bufT = bundle._pT ?? (bundle._pT = new Float32Array(7));
   maskedSoftmaxInto(bundle.scratch.head, sOff, 9, null, 0, bufS, 0);
   maskedSoftmaxInto(bundle.scratch.head, rOff, 9, null, 0, bufR, 0);
   maskedSoftmaxInto(bundle.scratch.head, pOff, 12, bundle.mask16, 0, bufP, 0);
+  maskedSoftmaxInto(bundle.scratch.head, tOff, 7, bundle.mask16, 12, bufT, 0);
   const stance = stochastic ? catSample(bufS, 0, 9, sampleRng) : catArgmaxMasked(bundle.scratch.head, sOff, 9, null, 0);
   const rally = stochastic ? catSample(bufR, 0, 9, sampleRng) : catArgmaxMasked(bundle.scratch.head, rOff, 9, null, 0);
   const repro = menuLen > 0
     ? (stochastic ? catSample(bufP, 0, 12, sampleRng) : catArgmaxMasked(bundle.scratch.head, pOff, 12, bundle.mask16, 0))
     : 0;
-  const logp = catLogProb(bufS, 0, stance) + catLogProb(bufR, 0, rally) + (menuLen > 0 ? catLogProb(bufP, 0, repro) : 0);
+  const tech = stochastic ? catSample(bufT, 0, 7, sampleRng) : catArgmaxMasked(bundle.scratch.head, tOff, 7, bundle.mask16, 12);
+  const logp = catLogProb(bufS, 0, stance) + catLogProb(bufR, 0, rally)
+    + (menuLen > 0 ? catLogProb(bufP, 0, repro) : 0) + catLogProb(bufT, 0, tech);
   return {
-    stance, rally, repro: Math.min(repro, Math.max(0, menuLen - 1)),
+    stance, rally, repro: Math.min(repro, Math.max(0, menuLen - 1)), tech,
     logp, value: bundle.scratch.head[vOff]!,
-    probsS: bufS, probsR: bufR, probsP: bufP,
+    probsS: bufS, probsR: bufR, probsP: bufP, probsT: bufT,
   };
 }
 
@@ -169,6 +183,7 @@ const MACRO_HEADS: HeadSpec[] = [
   { name: 'stance', size: 9, gain: 0.01, bias: 0 },
   { name: 'rally', size: 9, gain: 0.01, bias: 0 },
   { name: 'repro', size: 12, gain: 0.01, bias: 0 },
+  { name: 'tech', size: 7, gain: 0.01, bias: 0 },
   { name: 'value', size: 1, gain: 1.0, bias: 0 },
 ];
 
@@ -187,6 +202,8 @@ export class Brain {
   hyperMacro: PpoHyper = { ...defaultPpoHyper(), epochs: 3 };
   gamma = 0.99;
   lam = 0.95;
+  /** 奖励风格（训练/资格赛/在线学习共用）：aggressive=进攻型 */
+  rewardStyle: RewardStyle = 'aggressive';
 
   metrics: BrainMetrics = {
     microUpdates: 0, macroUpdates: 0, microSteps: 0, macroSteps: 0,
@@ -374,20 +391,26 @@ export class Recorder implements RecorderHooks {
     return res.dir;
   }
 
-  macro(b: Battle, f: FactionState, menu: string[]): { stance: number; rally: number; repro: number } | null {
+  macro(b: Battle, f: FactionState, menu: string[]): { stance: number; rally: number; repro: number; tech: number } | null {
     if (!f.managed) return null;
     const res = actMacro(this.macroBundle, b, f, menu, this.stochastic, this.rng);
     if (this.record) {
       this.brain.macroNorm.updateBatch(this.macroBundle.obsNorm, 1);
       const key = this.macroKey(f.id);
       this.brain.macroBuf.addReward(key, b.ledger.drainMacro(f.id));
-      const enc = res.stance * 108 + res.rally * 12 + res.repro;
-      const mask16 = new Uint8Array(16);
+      // 联合动作编码：((stance*9 + rally)*12 + repro)*7 + tech
+      const enc = (res.stance * 9 + res.rally) * 12 * 7 + res.repro * 7 + res.tech;
+      const mask24 = new Uint8Array(24).fill(0);
       const menuLen = Math.min(12, menu.length);
-      for (let i = 0; i < menuLen; i++) mask16[i] = 1;
-      this.brain.macroBuf.append(key, this.macroBundle.obsNorm, enc, res.logp, res.value, 0, mask16);
+      for (let i = 0; i < menuLen; i++) mask24[i] = 1;
+      mask24[12] = 1;
+      for (let i = 0; i < 6; i++) {
+        const cat = TECH_CATEGORIES[i]!;
+        mask24[13 + i] = (f.tech.tiers[cat] ?? 0) < TECH_MAX_TIER ? 1 : 0;
+      }
+      this.brain.macroBuf.append(key, this.macroBundle.obsNorm, enc, res.logp, res.value, 0, mask24);
     }
-    return { stance: res.stance, rally: res.rally, repro: res.repro };
+    return { stance: res.stance, rally: res.rally, repro: res.repro, tech: res.tech };
   }
 
   onUnitDeath(u: SimUnit): void {
@@ -413,7 +436,8 @@ export class Recorder implements RecorderHooks {
         continue;
       }
       const win = winner === u.factionId;
-      const term = winner === null ? -2 : win ? 8 : -4;
+      const aggressive = this.brain.rewardStyle === 'aggressive';
+      const term = winner === null ? -2 : win ? (aggressive ? 10 : 8) : -4;
       this.brain.microBuf.addReward(key, b.ledger.drainMicro(u.uid));
       this.brain.microBuf.closeStream(key, term, 1);
     }
@@ -422,7 +446,8 @@ export class Recorder implements RecorderHooks {
       if (f.wild || f.player || !f.managed) continue;
       const key = this.macroKey(f.id);
       const win = winner === f.id;
-      const term = winner === null ? -3 : win ? 10 : -6;
+      const aggressive = this.brain.rewardStyle === 'aggressive';
+      const term = winner === null ? -3 : win ? (aggressive ? 12 : 10) : -6;
       this.brain.macroBuf.addReward(key, b.ledger.drainMacro(f.id));
       this.brain.macroBuf.closeStream(key, term, 1);
     }

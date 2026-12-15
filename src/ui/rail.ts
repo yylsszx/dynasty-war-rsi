@@ -1,6 +1,8 @@
 import type { App } from '@/app';
 import { EXTRA_COLORS } from '@/data/factions';
 import { ENGINE } from '@/config/constants';
+import { TECH_CATEGORIES } from '@/data/techtree';
+import { rankOf } from '@/rl/ranks';
 
 /** 阵营栏（卡片）+ 新建阵营模态 */
 export function initRail(app: App) {
@@ -58,6 +60,8 @@ export function initRail(app: App) {
       const sta = my.reduce((s, u) => s + u.stamina, 0);
       const staCap = my.reduce((s, u) => s + u.maxStamina, 0);
       const cmd = b.commanderOf(f.id);
+      const techSum = TECH_CATEGORIES.reduce((s, c) => s + (f.tech.tiers[c] ?? 0), 0);
+      const rk = rankOf(app.brain.metrics);
       const dip = factions
         .filter((o) => o.id !== f.id)
         .map((o) => {
@@ -78,7 +82,7 @@ export function initRail(app: App) {
           <span>生物质 <b>${Math.floor(f.biomass)}</b></span>
         </div>
         <div class="fc-bar"><div style="width:${hpCap ? Math.round((hp / hpCap) * 100) : 0}%;background:${f.color}"></div></div>
-        <div class="fc-cmd">${f.ruler} · ${cmd ? `Lv.${cmd.level} 统率+${Math.round((cmd.getBuff().atk - 1) * 100)}%` : '无统帅'}</div>
+        <div class="fc-cmd">${f.ruler} · ${cmd ? `Lv.${cmd.level} 统率+${Math.round((cmd.getBuff().atk - 1) * 100)}%` : '无统帅'} · 军备<span class="fc-tech">Lv.${techSum}</span>${f.managed ? `<span class="fc-rank" style="color:${rk.tier.color}" title="RSI 策略段位：${rk.tier.name}${'★'.repeat(Math.min(3, rk.star))}（综合分 ${rk.score.toFixed(1)}）">[${rk.tier.glyph}]</span>` : ''}</div>
         ${dip ? `<div class="fc-dip">${dip}</div>` : ''}`;
       card.addEventListener('click', (e) => {
         const target = e.target as HTMLElement;

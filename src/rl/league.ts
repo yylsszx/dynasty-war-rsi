@@ -50,6 +50,7 @@ function newNet(dim: number, layers: Float32Array[]): ActorCriticNet | null {
         { name: 'stance', size: 9, gain: 0.01, bias: 0 },
         { name: 'rally', size: 9, gain: 0.01, bias: 0 },
         { name: 'repro', size: 12, gain: 0.01, bias: 0 },
+        { name: 'tech', size: 7, gain: 0.01, bias: 0 },
         { name: 'value', size: 1, gain: 1.0, bias: 0 },
       ];
   const net = new ActorCriticNet(dim, [128, 128], heads, rng);
@@ -118,7 +119,7 @@ function makeEvalHooks(
     macro: (b, f, menu) => {
       const bundle = f.id === challengerFid ? chal.macro : champ.macro;
       const r = actMacro(bundle, b, f, menu, false, rng);
-      return { stance: r.stance, rally: r.rally, repro: r.repro };
+      return { stance: r.stance, rally: r.rally, repro: r.repro, tech: r.tech };
     },
   };
 }

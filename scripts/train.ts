@@ -12,6 +12,8 @@ import { Trainer, type TrainerEvent } from '../src/rl/trainer';
 import { serializeNet, rebuildNet, normFrom, f32ToB64, type BrainFile } from '../src/rl/serialize';
 import { Series } from '../src/rl/metrics';
 import { Rng } from '../src/core/rng';
+import { MICRO_OBS_DIM } from '../src/rl/obs-micro';
+import { MACRO_OBS_DIM } from '../src/rl/obs-macro';
 
 const args = process.argv.slice(2);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,18 +31,23 @@ const minutes = argNum('minutes', 30);
 const envs = argNum('envs', 8);
 const resume = argFlag('resume');
 const note = argStr('note', 'sandbox pretrain');
-const entCoef = argNum('ent', 0.02); // 熵系数：防策略塌缩
+const entCoef = argNum('ent', 0.04); // 熵系数：防策略塌缩（进攻型默认 0.04，较守成型 0.025 更激进）
+const style = argStr('style', 'aggressive'); // aggressive=进攻型奖励整形 / balanced=原版
 const outDir = path.resolve(__dirname, '../src/data/pretrained');
 const runDir = path.resolve(__dirname, '../training-runs');
 
 fs.mkdirSync(outDir, { recursive: true });
 fs.mkdirSync(runDir, { recursive: true });
 
-console.log(`[train] budget=${minutes}min envs=${envs} resume=${resume} ent=${entCoef}`);
+console.log(`[train] budget=${minutes}min envs=${envs} resume=${resume} ent=${entCoef} style=${style}`);
 
 const brain = new Brain(0xD7A9_01);
 brain.hyperMicro.entCoef = entCoef;
 brain.hyperMacro.entCoef = entCoef;
+// 进攻型奖励整形：更高杀伤奖励、更轻阵亡惩罚、更重胜局激励
+if (style === 'aggressive') {
+  brain.rewardStyle = 'aggressive';
+}
 
 function loadInto(brain: Brain, file: BrainFile, kind: 'micro' | 'macro'): boolean {
   const net = rebuildNet(file.net);
@@ -50,6 +57,10 @@ function loadInto(brain: Brain, file: BrainFile, kind: 'micro' | 'macro'): boole
   const tLayers = target.allLayers();
   const sLayers = net.allLayers();
   if (tLayers.length !== sLayers.length) return false;
+  // 维度守卫：结构不一致（如观测维度/动作头变更后的旧权重）直接拒绝，杜绝静默错乱
+  for (let i = 0; i < tLayers.length; i++) {
+    if (tLayers[i]!.W.length !== sLayers[i]!.W.length || tLayers[i]!.b.length !== sLayers[i]!.b.length) return false;
+  }
   for (let i = 0; i < tLayers.length; i++) {
     tLayers[i]!.W.set(sLayers[i]!.W);
     tLayers[i]!.b.set(sLayers[i]!.b);
@@ -162,10 +173,10 @@ function exportFile(kind: 'micro' | 'macro'): BrainFile {
   if (snap) {
     const layers = (kind === 'micro' ? snap.micro : snap.macro).layers;
     const norm = kind === 'micro' ? snap.microNorm : snap.macroNorm;
-    const dim = kind === 'micro' ? 120 : 136;
+    const dim = kind === 'micro' ? MICRO_OBS_DIM : MACRO_OBS_DIM;
     const heads = kind === 'micro'
       ? [{ name: 'policy', size: 12 }, { name: 'value', size: 1 }, { name: 'evo', size: 6 }]
-      : [{ name: 'stance', size: 9 }, { name: 'rally', size: 9 }, { name: 'repro', size: 12 }, { name: 'value', size: 1 }];
+      : [{ name: 'stance', size: 9 }, { name: 'rally', size: 9 }, { name: 'repro', size: 12 }, { name: 'tech', size: 7 }, { name: 'value', size: 1 }];
     return {
       format: 'dw-brain',
       v: 1,
@@ -195,6 +206,8 @@ const report = {
   envs,
   note,
   resume,
+  style,
+  entCoef,
   metrics: brain.metrics,
   trainerStats: trainer.stats,
   series: {

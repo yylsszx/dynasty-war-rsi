@@ -2,10 +2,12 @@ import { Rng } from '@/core/rng';
 import { clamp } from '@/core/math';
 import { CONFIG, ENGINE, WORLD_W, WORLD_H } from '@/config/constants';
 import { EVO_DIRECTIONS, REPRO_POOL, UNIT_TYPES } from '@/data/units';
+import { TECH_CATEGORIES, TECH_MAX_TIER, TECH_TIER_COST, techBuffOf, techTierUnlocks, isTechCategory, TECH_CAT_NAMES } from '@/data/techtree';
 import { TERRAIN_IDS, type TerrainId } from '@/data/terrains';
 import { BUILDING_TYPES, BUILDING_IDS, type BuildingType } from '@/data/buildings';
 import { ORDERS } from '@/data/strategies';
 import { MAPS } from '@/data/maps';
+import type { CustomMapData } from '@/data/custommaps';
 import type { FactionSeed } from '@/data/factions';
 import { EventSink, NullSink } from '@/sim/events';
 import { Terrain } from '@/sim/terrain';
@@ -17,10 +19,10 @@ import { SimBuilding } from '@/sim/building';
 import { ProjectilePool } from '@/sim/projectile';
 import { Commander } from '@/sim/commander';
 import { Diplomacy } from '@/sim/diplomacy';
-import { RewardLedger } from '@/sim/ledger';
+import { RewardLedger, type RewardStyle } from '@/sim/ledger';
 import { tickAction } from '@/sim/actionexec';
 
-export interface MacroDecision { stance: number; rally: number; repro: number }
+export interface MacroDecision { stance: number; rally: number; repro: number; tech: number }
 
 /** RSI 网络的决策钩子（模拟核心对“大脑”的全部需求） */
 export interface AgentHooks {
@@ -42,6 +44,9 @@ export interface BattleOpts {
   hooks?: AgentHooks;
   events?: EventSink | NullSink;
   maxUnits?: number;
+  rewardStyle?: RewardStyle;
+  /** 自定义地图（地图工坊产物）：提供时优先于 mapId 应用 */
+  customMap?: CustomMapData;
 }
 
 const SECTOR_W = WORLD_W / 3;
@@ -51,7 +56,7 @@ const MENU_SIZE = 12;
 export class Battle {
   rng: Rng;
   events: EventSink | NullSink;
-  ledger = new RewardLedger();
+  ledger: RewardLedger;
   hooks: AgentHooks;
   maxUnits: number;
   mapId: string;
@@ -93,6 +98,7 @@ export class Battle {
     this.hooks = opts.hooks ?? {};
     this.maxUnits = opts.maxUnits ?? CONFIG.maxUnits;
     this.mapId = opts.mapId in MAPS ? opts.mapId : 'random';
+    this.ledger = new RewardLedger(opts.rewardStyle ?? 'aggressive');
 
     for (const seed of opts.factionSeeds) this.factions.push(new FactionState(seed));
     this.occupation = new Occupation(this.factions.map((f) => f.id));
@@ -110,6 +116,7 @@ export class Battle {
     this.diplomacy.initRelations(this.factions.map((f) => f.id));
 
     MAPS[this.mapId].setup(this);
+    if (opts.customMap) this.applyCustomMap(opts.customMap);
     for (const u of this.units) this.spatial.addUnit(u);
     for (const b of this.buildings) this.spatial.addBuilding(b);
     this.refreshBases();
@@ -194,13 +201,37 @@ export class Battle {
 
   // ————————————————— 生成 —————————————————
 
-  spawnUnit(factionId: string, type: string, x: number, y: number): SimUnit | null {
+  /** 某阵营某兵种是否已解锁（野系/玩家不受科技限制） */
+  techUnlocked(fid: string, unitType: string): boolean {
+    const f = this.factionState(fid);
+    if (f.wild || f.player) return true;
+    const def = UNIT_TYPES[unitType];
+    if (!def) return false;
+    if (!isTechCategory(def.category)) return true;
+    return techTierUnlocks(f.tech.tiers[def.category] ?? 0, def.techReq);
+  }
+
+  techTierOf(fid: string, category: string): number {
+    return this.factionState(fid).tech.tiers[category] ?? 0;
+  }
+
+  spawnUnit(factionId: string, type: string, x: number, y: number, enforceTech = false): SimUnit | null {
     if (this.units.length >= this.maxUnits) return null;
+    if (enforceTech && !this.techUnlocked(factionId, type)) return null;
     const u = new SimUnit(factionId, type, clamp(x, 12, WORLD_W - 12), clamp(y, 12, WORLD_H - 12));
     u.uid = this.uidCounter++;
     u.flankSide = u.uid % 2 === 0 ? 1 : -1;
     u.decisionTimer = u.uid % ENGINE.decisionInterval;
     u.birthTime = this.time;
+    // 科技被动增益（新造单位生效；确定性）
+    const f = this.factionState(factionId);
+    if (!f.wild && !f.player && isTechCategory(u.def.category)) {
+      const buff = techBuffOf(u.def.category, f.tech.tiers[u.def.category] ?? 0);
+      if (buff.hpMul !== 1) { u.maxHp = Math.round(u.maxHp * buff.hpMul); u.hp = u.maxHp; }
+      if (buff.spdMul !== 1) { u.baseSpeed *= buff.spdMul; u.speed = u.baseSpeed; }
+      if (buff.rngMul !== 1) { u.baseRange *= buff.rngMul; u.range = u.baseRange; }
+      if (buff.dmgMul !== 1) { u.baseDamage *= buff.dmgMul; u.damage = u.baseDamage; }
+    }
     this.units.push(u);
     this.spatial.addUnit(u);
     this.events.emit({ t: 'spawn', x: u.x, y: u.y, factionId, color: this.factionColor(factionId) });
@@ -231,6 +262,34 @@ export class Battle {
   clearTerrain() {
     this.terrain.init();
     this.occupation.init(this.factions.map((f) => f.id));
+  }
+
+  /** 应用自定义地图：地形覆盖 + 初始兵力/工事（确定性，不受科技门槛限制） */
+  applyCustomMap(m: CustomMapData) {
+    // 自定义地形完全覆盖内置布局
+    for (let r = 0; r < CONFIG.gridRows && r * CONFIG.gridCols < m.terrains.length; r++) {
+      for (let c = 0; c < CONFIG.gridCols; c++) {
+        const id = m.terrains[r * CONFIG.gridCols + c];
+        if (id) this.terrain.set(r, c, id);
+      }
+    }
+    // 清空内置初始兵力/工事（同步从空间哈希移除，杜绝幽灵单位）
+    for (const u of this.units) this.spatial.removeUnitAt(u, u._cellCol, u._cellRow);
+    this.units.length = 0;
+    for (const b of this.buildings) this.spatial.removeBuilding(b);
+    this.buildings.length = 0;
+    this._unitsByFaction.clear();
+    // 编辑器布阵（spawnUnit 自身入列+入哈希）
+    for (const su of m.units) {
+      if (!this.factionState(su.fid)) continue;
+      this.spawnUnit(su.fid, su.type, su.x, su.y);
+    }
+    for (const sb of m.buildings) {
+      if (!this.factionState(sb.fid) || !(sb.type in BUILDING_TYPES)) continue;
+      const b = new SimBuilding(sb.fid, sb.type as BuildingType, clamp(sb.x, 30, WORLD_W - 30), clamp(sb.y, 30, WORLD_H - 30));
+      this.buildings.push(b);
+      this.spatial.addBuilding(b);
+    }
   }
 
   shake(power: number) {
@@ -389,7 +448,25 @@ export class Battle {
 
     this.ledger.settleMacroDelta(this, fid);
 
-    // 繁衍门槛/菜单
+    // 科技研发：按既定方向投资（方向由宏观网络/玩家指定）
+    const focus = f.tech.focus;
+    if (focus && (f.tech.tiers[focus] ?? 0) < TECH_MAX_TIER) {
+      const tier = f.tech.tiers[focus] ?? 0;
+      const cost = TECH_TIER_COST[tier]!;
+      if (f.biomass >= cost) {
+        f.biomass -= cost;
+        f.tech.tiers[focus] = tier + 1;
+        const catName = TECH_CAT_NAMES[focus as keyof typeof TECH_CAT_NAMES] ?? focus;
+        this.events.emit({ t: 'log', msg: `${f.name}研发${catName}军备至 Lv.${tier + 1}，解锁新兵种` });
+        this.events.emit({ t: 'toast', msg: `${f.name}·${catName}军备 Lv.${tier + 1}` });
+        const base = this.getFactionBase(fid);
+        this.events.emit({ t: 'particle', x: base.x, y: base.y, color: '#9fe6ff', speed: 2.5, life: 22, size: 5, count: 10 });
+        this.ledger.research(fid);
+        if (f.tech.tiers[focus]! >= TECH_MAX_TIER) f.tech.focus = null;
+      }
+    }
+
+    // 繁衍门槛/菜单（候选池按已解锁兵种过滤）
     const ns = CONFIG.naturalSelection;
     const gateOpen =
       f.biomass >= ns.reproductionCost &&
@@ -404,8 +481,9 @@ export class Battle {
       do { p2 = this.rng.pick(parents); tries++; } while (p2 === p1 && tries < 12);
       if (p1) menu.push(p1.type);
       if (p2 && p2 !== p1) menu.push(p2.type);
-      while (menu.length < MENU_SIZE && REPRO_POOL.length > menu.length) {
-        const cand = this.rng.pick(REPRO_POOL);
+      const pool = REPRO_POOL.filter((t) => this.techUnlocked(fid, t));
+      while (menu.length < MENU_SIZE && pool.length > menu.length) {
+        const cand = this.rng.pick(pool);
         if (!menu.includes(cand)) menu.push(cand);
       }
       f.lastMenu = menu;
@@ -423,6 +501,13 @@ export class Battle {
     // 集结扇区
     const sector = Math.max(0, Math.min(8, dec.rally | 0));
     f.rally = { x: ((sector % 3) + 0.5) * SECTOR_W, y: (Math.floor(sector / 3) + 0.5) * SECTOR_H };
+    // 研发方向（0=暂停；1..6=六系军备）——玩家接管期间不覆盖（按宏观拍递减）
+    if (f.tech.holdTicks > 0) {
+      f.tech.holdTicks -= 1;
+    } else {
+      const techChoice = Math.max(0, Math.min(6, dec.tech | 0));
+      f.tech.focus = techChoice === 0 ? null : TECH_CATEGORIES[techChoice - 1] ?? null;
+    }
     // 繁衍
     if (gateOpen && menu.length && p1 && p2) {
       const idx = Math.max(0, Math.min(menu.length - 1, dec.repro | 0));

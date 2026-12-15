@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import type { Battle } from '@/sim/battle';
-import { isoToWorld, ISO_W, ISO_H } from '@/game/isometric';
+import type { BattleScene } from '@/game/scene';
+import { VIEW_W, VIEW_H } from '@/game/viewproj';
 
 /**
  * 战场操控 —— 相机（拖拽平移/双指捏合/滚轮缩放）+ 点击（召唤/建造/集结/选中）。
@@ -33,6 +34,8 @@ export class Controls {
     const cam = scene.cameras.main;
     cam.setBackgroundColor('#0a0f14');
 
+    const markUserCam = () => { (scene as BattleScene).userCam = true; };
+
     scene.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       this.pointers.set(p.id, { x: p.x, y: p.y, sx: p.x, sy: p.y, t: Date.now() });
       this.dragMoved = 0;
@@ -55,6 +58,7 @@ export class Controls {
         const [a, b] = [...this.pointers.values()];
         const d = Math.hypot(a!.x - b!.x, a!.y - b!.y);
         if (this.pinchDist && d > 4) {
+          markUserCam();
           const before = cam.zoom;
           cam.setZoom(Phaser.Math.Clamp(before * (d / this.pinchDist), 0.14, 3));
           this.pinchDist = d;
@@ -78,6 +82,7 @@ export class Controls {
     scene.input.on('pointerupoutside', endPointer);
 
     scene.input.on('wheel', (p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
+      markUserCam();
       const cam2 = scene.cameras.main;
       const before = cam2.zoom;
       cam2.setZoom(Phaser.Math.Clamp(before * (dy < 0 ? 1.12 : 1 / 1.12), 0.14, 3));
@@ -110,9 +115,8 @@ export class Controls {
 
   private handleTap(px: number, py: number) {
     const cam = this.scene.cameras.main;
-    const wpt = cam.getWorldPoint(px, py);
-    const w = isoToWorld(wpt.x, wpt.y);
-    if (w.x < 0 || w.x > 2400 || w.y < 0 || w.y > 1600) return;
+    const w = cam.getWorldPoint(px, py);
+    if (w.x < 0 || w.x > VIEW_W || w.y < 0 || w.y > VIEW_H) return;
     this.actions.onTapUnit(w.x, w.y);
   }
 
@@ -208,4 +212,4 @@ export class DomJoysticks {
   }
 }
 
-export const ISO_BOUNDS = { w: ISO_W, h: ISO_H };
+export const VIEW_SIZE = { w: VIEW_W, h: VIEW_H };

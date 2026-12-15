@@ -13,7 +13,7 @@ export class RolloutBuffer {
   reward: Float32Array;
   done: Uint8Array;      // 1=终局, 2=截断
   space: Uint8Array;     // 0=主动作空间, 1=辅助(进化)空间
-  /** 每 16 字节：[0..11]主动作掩码；[12..17]进化头掩码（宏网络：[0..11]=繁衍菜单掩码） */
+  /** 每 24 字节：微[0..11]策略掩码 [12..17]进化掩码；宏[0..11]繁衍菜单 [12..18]研发 */
   mask: Uint8Array;
   adv: Float32Array;
   ret: Float32Array;
@@ -34,7 +34,7 @@ export class RolloutBuffer {
     this.reward = new Float32Array(capacity);
     this.done = new Uint8Array(capacity);
     this.space = new Uint8Array(capacity);
-    this.mask = new Uint8Array(capacity * 16).fill(1);
+    this.mask = new Uint8Array(capacity * 24).fill(1);
     this.adv = new Float32Array(capacity);
     this.ret = new Float32Array(capacity);
   }
@@ -54,8 +54,9 @@ export class RolloutBuffer {
     this.reward[i] = 0;
     this.done[i] = 0;
     this.space[i] = space;
-    if (mask16) this.mask.set(mask16, i * 16);
-    else this.mask.fill(1, i * 16, i * 16 + 16);
+    // 先置全 1（兼容短掩码），再拷贝传入掩码
+    this.mask.fill(1, i * 24, i * 24 + 24);
+    if (mask16) this.mask.set(mask16.subarray(0, 24), i * 24);
     let seq = this.streams.get(key);
     if (!seq) { seq = []; this.streams.set(key, seq); }
     seq.push(i);

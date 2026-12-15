@@ -290,9 +290,44 @@ describe('大脑维度', () => {
     expect(brain.microNet.inDim).toBe(MICRO_OBS_DIM);
     expect(brain.macroNet.inDim).toBe(MACRO_OBS_DIM);
     expect(brain.microNet.heads[0]!.size).toBe(12);
-    expect(brain.macroNet.heads.length).toBe(4);
+    expect(brain.macroNet.heads.length).toBe(5);
     // 参数量级检查（深度网络而非玩具）
     expect(brain.microNet.paramCount).toBeGreaterThan(25000);
     expect(brain.macroNet.paramCount).toBeGreaterThan(28000);
+  });
+});
+
+describe('RSI 段位体系', () => {
+  it('全新大脑 = 初萌段位，分数为零附近', async () => {
+    const { rankOf } = await import('@/rl/ranks');
+    const brain = new Brain(24680);
+    const rk = rankOf(brain.metrics);
+    expect(rk.tier.id).toBe(0);
+    expect(rk.tier.name).toBe('初萌');
+    expect(rk.score).toBeLessThan(8);
+    expect(rk.next?.name).toBe('锐士');
+  });
+
+  it('综合分单调：冠军版本/步数/更新任一增长不减分', async () => {
+    const { rankOf, scoreOf, RANK_TIERS } = await import('@/rl/ranks');
+    const m = { microUpdates: 0, macroUpdates: 0, microSteps: 0, macroSteps: 0, championVersion: 0, lastMicro: null, lastMacro: null };
+    let prev = scoreOf(m);
+    for (let v = 1; v <= 20; v++) {
+      const s = scoreOf({ ...m, championVersion: v });
+      expect(s).toBeGreaterThan(prev);
+      prev = s;
+    }
+    // 战神可达性：满配分数 ≥ 100
+    const full = scoreOf({ ...m, championVersion: 30, microSteps: 50_000_000, microUpdates: 2000 });
+    expect(full).toBeGreaterThanOrEqual(100);
+    const rkFull = rankOf({ ...m, championVersion: 30, microSteps: 50_000_000, microUpdates: 2000 });
+    expect(rkFull.tier.name).toBe('战神');
+    expect(rkFull.next).toBeNull();
+    // 徽章 HTML 含段位字
+    expect(rkFull.badgeHTML()).toContain('战神');
+    // 门槛单调
+    for (let i = 1; i < RANK_TIERS.length; i++) {
+      expect(RANK_TIERS[i]!.minScore).toBeGreaterThan(RANK_TIERS[i - 1]!.minScore);
+    }
   });
 });

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#0a0f14">
-<meta name="description" content="王朝战争·纵横捭阖 —— 2.5D 等距战场，RSI 自学习神经网络（深度强化学习）驱动全军决策">
+<meta name="description" content="王朝战争·纵横捭阖 —— 2D 俯视战场，RSI 自学习神经网络（深度强化学习）驱动全军决策">
 <title>王朝战争·纵横捭阖</title>
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="./manifest.webmanifest">
@@ -43,6 +43,7 @@
         <nav class="menu-nav">
           <button id="menu-battle" class="menu-btn primary">出 征</button>
           <button id="menu-training" class="menu-btn">训练中心</button>
+          <button id="menu-editor" class="menu-btn">地图工坊</button>
           <button id="menu-codex" class="menu-btn">兵法图鉴</button>
           <button id="menu-settings" class="menu-btn">设 置</button>
         </nav>
@@ -103,6 +104,18 @@
         </div>
       </header>
       <div class="train-layout">
+        <div class="train-rank-row">
+          <div id="train-rank-badge"></div>
+          <div class="train-rank-meta">
+            <div class="tr-title">RSI 策略段位</div>
+            <div class="tr-bar"><div id="train-rank-fill"></div></div>
+            <div class="tr-sub" id="train-rank-sub">—</div>
+          </div>
+          <div class="train-league">
+            <div class="tr-title">最近资格赛</div>
+            <div id="train-league-last">尚无对局 — 训练后每 25 次更新举行一次挑战者 vs 冠军资格赛</div>
+          </div>
+        </div>
         <div class="charts-grid">
           <div class="chart-card"><div class="chart-title">资格赛胜率</div><canvas id="chart-winrate" width="360" height="150"></canvas></div>
           <div class="chart-card"><div class="chart-title">策略损失</div><canvas id="chart-piloss" width="360" height="150"></canvas></div>
@@ -127,6 +140,51 @@
           </div>
           <div class="promote-title">晋级纪要</div>
           <ul id="train-promotes"></ul>
+        </aside>
+      </div>
+    </section>
+    <!-- 地图工坊 -->
+    <section id="screen-editor" class="screen hidden">
+      <header class="sub-head">
+        <button id="editor-back" class="back-btn">‹ 返回</button>
+        <h2>地 图 工 坊</h2>
+        <div class="train-chips">
+          <span class="chip"><b id="ed-unit-count">0</b><i>兵力</i></span>
+          <span class="chip"><b id="ed-bld-count">0</b><i>工事</i></span>
+        </div>
+      </header>
+      <div class="editor-layout">
+        <div class="editor-canvas-wrap">
+          <canvas id="editor-canvas" width="768" height="512"></canvas>
+          <div class="editor-tip">左键绘制/布置 · 右键或「抹除」工具移除 · 地形拖动连续涂刷</div>
+        </div>
+        <aside class="editor-side">
+          <label class="field">地图名号
+            <input type="text" id="ed-name" maxlength="6" placeholder="至多6字" value="未名战场">
+          </label>
+          <div class="ed-tool-group"><div class="ed-group-title">地形笔刷</div><div id="ed-terrain-tools" class="ed-tools"></div></div>
+          <div class="ed-tool-group"><div class="ed-group-title">布阵（选阵营 + 兵种后点画布）</div>
+            <div id="ed-faction-tools" class="ed-tools"></div>
+            <select id="ed-unit-type" class="ed-select"></select>
+          </div>
+          <div class="ed-tool-group"><div class="ed-group-title">工事（选阵营后点画布）</div>
+            <div id="ed-bld-faction-tools" class="ed-tools"></div>
+            <select id="ed-bld-type" class="ed-select"></select>
+          </div>
+          <div class="ed-tool-group"><div class="ed-group-title">操作</div>
+            <div class="ed-row">
+              <button id="ed-save" class="menu-btn primary" style="flex:1">保存此图</button>
+              <button id="ed-play" class="menu-btn" style="flex:1">试玩此图</button>
+            </div>
+            <div class="ed-row">
+              <button id="ed-clear" class="menu-btn danger" style="flex:1">清空重绘</button>
+              <button id="ed-export" class="menu-btn" style="flex:1">导出</button>
+              <button id="ed-import" class="menu-btn" style="flex:1">导入</button>
+              <input type="file" id="ed-import-file" accept=".json,application/json" class="hidden">
+            </div>
+          </div>
+          <div class="ed-maplist-title">我的图库</div>
+          <ul id="ed-maplist"></ul>
         </aside>
       </div>
     </section>

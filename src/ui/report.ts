@@ -1,5 +1,7 @@
 import type { App } from '@/app';
 import { UNIT_TYPES } from '@/data/units';
+import { TECH_CATEGORIES, TECH_CAT_NAMES } from '@/data/techtree';
+import { rankOf } from '@/rl/ranks';
 import { showScreen } from '@/ui/hud';
 
 /** 战报模态 */
@@ -34,6 +36,9 @@ export function initReport(app: App) {
       .map((f) => {
         const st = b.ledger.stats;
         const my = b.unitsOf(f.id);
+        const techSum = TECH_CATEGORIES.reduce((s, c) => s + (f.tech.tiers[c] ?? 0), 0);
+        const techDetail = TECH_CATEGORIES.filter((c) => (f.tech.tiers[c] ?? 0) > 0)
+          .map((c) => `${TECH_CAT_NAMES[c]}${f.tech.tiers[c]}`).join('·') || '未研发';
         return `<tr style="${r.winner === f.id ? 'color:#e8cf9a' : ''}">
           <td>${f.name}</td>
           <td>${my.length}</td>
@@ -43,6 +48,7 @@ export function initReport(app: App) {
           <td>${Math.round(st.healsBy[f.id] ?? 0)}</td>
           <td>${Math.round(f.biomass)}</td>
           <td>${(b.occupation.share(f.id).frac * 100).toFixed(0)}%</td>
+          <td title="${techDetail}">Lv.${techSum}</td>
         </tr>`;
       })
       .join('');
@@ -63,7 +69,7 @@ export function initReport(app: App) {
         ${r.reason === 'timeout' ? '依战力与疆域裁定' : '歼灭敌军'} · 历时 ${dur} 秒 · 第 ${app.battleNo} 战
       </div>
       <table>
-        <tr><th>阵营</th><th>存活</th><th>击杀</th><th>阵亡</th><th>总输出</th><th>治疗</th><th>生物质</th><th>疆域</th></tr>
+        <tr><th>阵营</th><th>存活</th><th>击杀</th><th>阵亡</th><th>总输出</th><th>治疗</th><th>生物质</th><th>疆域</th><th>军备</th></tr>
         ${rows}
       </table>
       <div class="mvp">
@@ -71,7 +77,8 @@ export function initReport(app: App) {
       </div>
       <div style="font-size:10px;color:#9a9689;margin-top:10px;line-height:1.7">
         本役经验已${app.settings.onlineLearning ? '喂给 RSI 网络（对局中学习）' : '按设置跳过学习'}；
-        RSI 冠军策略当前版本 <b style="color:#c8a96e">v${app.brain.metrics.championVersion}</b>。
+        RSI 冠军策略当前版本 <b style="color:#c8a96e">v${app.brain.metrics.championVersion}</b>
+        · 段位 <b style="color:${rankOf(app.brain.metrics).tier.color}">${rankOf(app.brain.metrics).tier.name} ${'★'.repeat(Math.min(3, rankOf(app.brain.metrics).star))}</b>。
       </div>`;
     modal.classList.remove('hidden');
   };

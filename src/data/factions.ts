@@ -25,3 +25,18 @@ export const PLAYER_ID = 'player';
 
 export const EXTRA_COLORS = ['#9b59b6', '#e67e22', '#1abc9c', '#f1c40f', '#e91e63', '#00bcd4', '#8bc34a', '#ff5722', '#795548', '#607d8b'];
 export const RULER_NAMES = ['武帝', '文王', '宣帝', '明皇', '烈侯', '威公', '景王', '昭襄', '孝成', '惠文'];
+
+/**
+ * 阵营调色板（封闭集合）—— 所有可能的阵营色都在此列，
+ * 渲染层据此预烘焙彩色精灵帧（Canvas 2D 渲染器不支持 tint，烘焙保证双渲染器一致）。
+ */
+export const FACTION_PALETTE: string[] = [
+  '#c0392b', '#2e7d9c',              // 赤霄 / 苍澜
+  NATURE_COLOR, ABYSS_COLOR, MAGMA_COLOR, VOID_COLOR, PLAYER_COLOR,
+  ...EXTRA_COLORS,
+];
+
+export function paletteIndex(hex: string): number {
+  const i = FACTION_PALETTE.indexOf(hex.toLowerCase());
+  return i >= 0 ? i : 0;
+}

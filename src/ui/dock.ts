@@ -1,10 +1,15 @@
 import type { App } from '@/app';
-import { UNIT_CATEGORIES } from '@/data/categories';
+import { UNIT_CATEGORIES, WILD_CATEGORY_IDS } from '@/data/categories';
 import { UNIT_TYPES } from '@/data/units';
 import { BUILDING_TYPES, BUILDING_IDS, type BuildingType } from '@/data/buildings';
 import { ORDERS } from '@/data/strategies';
+import { ENGINE } from '@/config/constants';
+import {
+  TECH_CATEGORIES, TECH_CAT_NAMES, TECH_MAX_TIER, TECH_TIER_COST,
+  techTierRequired,
+} from '@/data/techtree';
 
-/** 指挥台（底部抽屉）：兵种/工事/战令/机甲/军情 */
+/** 指挥台（底部抽屉）：兵种/工事/战令/科技/机甲/军情 */
 export function initDock(app: App) {
   const dock = document.createElement('div');
   dock.id = 'command-dock';
@@ -13,6 +18,7 @@ export function initDock(app: App) {
       <button data-tab="units" class="active">兵种</button>
       <button data-tab="build">工事</button>
       <button data-tab="orders">战令</button>
+      <button data-tab="tech">科技</button>
       <button data-tab="mech">机甲</button>
       <button data-tab="intel">军情</button>
     </div>
@@ -32,6 +38,13 @@ export function initDock(app: App) {
         <div class="order-grid" id="order-grid"></div>
         <div style="font-size:10px;color:#9a9689;margin-top:8px">
           手动战令会临时接管该阵营（AI 托管暂停一拍）；AI 托管阵营的战令由 RSI 统帅网络自主决断。
+        </div>
+      </div>
+      <div class="dock-pane" data-pane="tech">
+        <div style="font-size:10px;color:#9a9689;margin-bottom:8px;line-height:1.7" id="tech-header"></div>
+        <div class="tech-grid" id="tech-grid"></div>
+        <div style="font-size:10px;color:#9a9689;margin-top:8px;line-height:1.7">
+          点击兵系卡片指定研发方向（手动接管 60 秒，期间 RSI 统帅网络不干预）；研发与繁衍共享生物质，形成「爆兵 vs 攀科技」权衡。
         </div>
       </div>
       <div class="dock-pane" data-pane="mech">
@@ -97,13 +110,22 @@ export function initDock(app: App) {
   function renderUnits() {
     unitGrid.innerHTML = '';
     const units = UNIT_CATEGORIES[app.selectedCategory]?.units ?? [];
+    const b = app.battle;
+    const fid = WILD_CATEGORY_IDS.includes(app.selectedCategory as (typeof WILD_CATEGORY_IDS)[number])
+      ? app.selectedCategory : app.selectedFactionId;
     for (const type of units) {
       const def = UNIT_TYPES[type]!;
+      const locked = !!b && !b.techUnlocked(fid, type);
+      const reqTier = locked ? techTierRequired(def.techReq) : 0;
       const btn = document.createElement('button');
-      btn.className = type === app.selectedUnit && !app.buildType ? 'active' : '';
-      btn.innerHTML = `<span class="ug">${def.letter}</span>${def.name}`;
-      btn.title = def.desc;
+      const active = type === app.selectedUnit && !app.buildType;
+      btn.className = `${active ? 'active' : ''} ${locked ? 'locked' : ''}`;
+      btn.innerHTML = `<span class="ug">${def.letter}</span>${def.name}${locked ? `<small class="lock-tag">锁·Lv${reqTier}</small>` : ''}`;
+      btn.title = locked
+        ? `${def.desc}\n【未解锁：需${TECH_CAT_NAMES[def.category as keyof typeof TECH_CAT_NAMES] ?? def.category}军备 Lv.${reqTier}（在「科技」页研发）】`
+        : def.desc;
       btn.addEventListener('click', () => {
+        if (locked) { app.ui.onToast('军备未解锁 —— 在指挥台「科技」页研发对应兵系'); return; }
         app.selectedUnit = type;
         app.buildType = null;
         renderUnits();
@@ -144,6 +166,74 @@ export function initDock(app: App) {
     }
   }
 
+  // 科技树
+  const techGrid = dock.querySelector('#tech-grid') as HTMLElement;
+  const techHeader = dock.querySelector('#tech-header') as HTMLElement;
+
+  const CAT_GLYPHS: Record<string, string> = {
+    infantry: '刀', cavalry: '马', archery: '弓', magic: '法', special: '影', elite: '冕',
+  };
+  const CAT_BUFF_TEXT: Record<string, string> = {
+    infantry: '每阶全兵系 +4% 生命',
+    cavalry: '每阶全兵系 +4% 移速',
+    archery: '每阶全兵系 +4% 射程',
+    magic: '每阶全兵系 +5% 伤害',
+    special: '每阶全兵系 +5% 伤害',
+    elite: '每阶全兵系 +6% 伤害',
+  };
+
+  function renderTech() {
+    const b = app.battle;
+    const f = b?.factionState(app.selectedFactionId);
+    if (!b || !f || f.wild || f.player) {
+      techHeader.innerHTML = '当前统辖阵营不受科技体系约束（野系生物 / 玩家机甲）。';
+      techGrid.innerHTML = '';
+      return;
+    }
+    const holdSec = Math.ceil((f.tech.holdTicks * ENGINE.macroInterval) / ENGINE.tps);
+    techHeader.innerHTML = `当前统辖：<b style="color:${f.color}">${f.name}</b> · 生物质 <b style="color:#c8a96e">${Math.floor(f.biomass)}</b>`
+      + (f.tech.holdTicks > 0
+        ? ` · <span style="color:#9fe6ff">玩家接管研发（余 ${holdSec}s）</span>`
+        : ' · 研发方向由 RSI 统帅网络自主决断');
+    techGrid.innerHTML = '';
+    const tierOf = (cat: string) => f.tech.tiers[cat] ?? 0;
+    for (const cat of TECH_CATEGORIES) {
+      const tier = tierOf(cat);
+      const maxed = tier >= TECH_MAX_TIER;
+      const cost = maxed ? 0 : TECH_TIER_COST[tier]!;
+      const affordable = !maxed && f.biomass >= cost;
+      const focused = f.tech.focus === cat;
+      const catUnits = Object.entries(UNIT_TYPES).filter(([, d]) => d.category === cat && !('lifetime' in d && d.lifetime && d.name === '战兽'));
+      const unlockedCount = catUnits.filter(([t]) => b.techUnlocked(f.id, t)).length;
+      const card = document.createElement('button');
+      card.className = `tech-card${focused ? ' focused' : ''}${maxed ? ' maxed' : ''}`;
+      card.innerHTML = `
+        <div class="tc-head">
+          <span class="tc-glyph">${CAT_GLYPHS[cat] ?? '?'}</span>
+          <span class="tc-name">${TECH_CAT_NAMES[cat]}军备</span>
+          <span class="tc-tier">${'●'.repeat(tier)}${'○'.repeat(TECH_MAX_TIER - tier)}</span>
+        </div>
+        <div class="tc-tiers">${Array.from({ length: TECH_MAX_TIER }, (_, i) => {
+          const lit = i < tier;
+          const next = i === tier && focused;
+          return `<i class="${lit ? 'lit' : ''}${next ? ' next' : ''}"></i>`;
+        }).join('')}</div>
+        <div class="tc-buff">${CAT_BUFF_TEXT[cat] ?? ''}</div>
+        <div class="tc-units">${catUnits.map(([t, d]) => {
+          const un = b.techUnlocked(f.id, t);
+          return `<span class="tu ${un ? 'on' : 'off'}" title="${d.name}${un ? '' : `（需 Lv.${techTierRequired(d.techReq)}）`}">${d.letter}</span>`;
+        }).join('')}<span class="tc-count">${unlockedCount}/${catUnits.length}</span></div>
+        <div class="tc-foot">${maxed ? '已臻化境' : focused
+          ? `研发中…下一阶 ${cost} 生物质${affordable ? '' : '（积累中）'}`
+          : `下一阶 ${cost} 生物质 · 点击设为研发方向`}</div>`;
+      card.addEventListener('click', () => {
+        app.setTechFocus(focused ? null : cat);
+        renderTech();
+      });
+      techGrid.appendChild(card);
+    }
+  }
+
   // 机甲
   (dock.querySelector('#mech-summon') as HTMLElement).addEventListener('click', () => app.summonMech());
   (dock.querySelector('#mech-dismiss') as HTMLElement).addEventListener('click', () => app.dismissMech());
@@ -175,10 +265,12 @@ export function initDock(app: App) {
       renderOrders();
       renderBuilds();
       renderUnits();
+      renderTech();
     }
   }
   renderCats();
   renderBuilds();
   renderOrders();
+  renderTech();
   return { tick };
 }

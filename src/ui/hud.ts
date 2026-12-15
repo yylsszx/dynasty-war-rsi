@@ -66,7 +66,7 @@ export function initHud(app: App) {
     for (const f of b.factions) bio += f.biomass;
     chipBio.textContent = String(Math.floor(bio));
     chipFps.textContent = String(app.scene?.fps ?? 60);
-    chipMap.textContent = MAPS[app.mapId]?.name ?? app.mapId;
+    chipMap.textContent = app.customMap ? `工坊·${app.customMap.name}` : MAPS[app.mapId]?.name ?? app.mapId;
     btnSpeed.textContent = `${app.speed}×`;
     btnPause.textContent = app.paused ? '▶' : 'Ⅱ';
     lastLogCount.n = b.tickIndex;
@@ -75,8 +75,8 @@ export function initHud(app: App) {
 }
 
 /** 屏幕路由 */
-export function showScreen(name: 'menu' | 'battle' | 'training' | 'codex' | 'settings') {
-  for (const s of ['menu', 'battle', 'training', 'codex', 'settings']) {
+export function showScreen(name: 'menu' | 'battle' | 'training' | 'codex' | 'settings' | 'editor') {
+  for (const s of ['menu', 'battle', 'training', 'codex', 'settings', 'editor']) {
     const el = document.getElementById(`screen-${s}`)!;
     el.classList.toggle('hidden', s !== name);
   }

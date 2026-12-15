@@ -1,9 +1,8 @@
 import Phaser from 'phaser';
 import type { Battle } from '@/sim/battle';
-import { worldToIso } from '@/game/isometric';
 
 /**
- * AI 意图可视化 —— 让 RSI 神经网络的决策“看得见”：
+ * AI 意图可视化 —— 让 RSI 神经网络的决策"看得见"：
  * 每个单位按当前动作类别画一条指向线（决策色环），可整层开关。
  */
 export const INTENT_COLORS: Record<string, number> = {
@@ -46,7 +45,6 @@ export class IntentOverlay {
       if (u.playerControlled || u.lastActionId < 0) continue;
       if (drawn++ > 450) break;
       const color = INTENT_COLORS[String(u.lastActionId)] ?? 0xffffff;
-      const from = worldToIso(u.x, u.y);
       let tx = u.x, ty = u.y;
       if (u.target && u.target.hp > 0) {
         tx = u.target.x; ty = u.target.y;
@@ -55,14 +53,13 @@ export class IntentOverlay {
         const a = u.facing;
         tx = u.x + Math.cos(a) * 40; ty = u.y + Math.sin(a) * 40;
       }
-      const to = worldToIso(tx, ty);
       this.g.lineStyle(1.4, color, 0.42);
       this.g.beginPath();
-      this.g.moveTo(from.ix, from.iy);
-      this.g.lineTo(to.ix, to.iy);
+      this.g.moveTo(u.x, u.y);
+      this.g.lineTo(tx, ty);
       this.g.strokePath();
       this.g.fillStyle(color, 0.7);
-      this.g.fillCircle(to.ix, to.iy, 1.8);
+      this.g.fillCircle(tx, ty, 1.8);
     }
   }
 }
