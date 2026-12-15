@@ -390,6 +390,8 @@ export class Battle {
       if (u.hp <= 0) continue;
       if (!u.playerControlled) {
         if (u.decisionTimer > 0) u.decisionTimer--;
+        // 事件闪断：受击/目标阵亡 → 本拍立即重决策（极速反应）
+        if (u._decisionFlash) { u.decisionTimer = 0; u._decisionFlash = false; }
         if (u.decisionTimer <= 0) {
           this.resolveDecision(u);
           u.decisionTimer = ENGINE.decisionInterval;

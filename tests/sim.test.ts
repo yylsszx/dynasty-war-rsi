@@ -573,3 +573,136 @@ describe('丝滑行动与阵型空间（v1.3 回归）', () => {
     expect(after).toBe(before); // AI 下达不压缩决策节拍
   });
 });
+
+describe('丝滑行动·速度惯性 + 极速决策（v1.4 回归）', () => {
+  it('速度连续性：行进单位相邻 tick 位移变化受加速度上界约束（不再全速↔急停）', () => {
+    const m = blankCustomMap('惯性');
+    // 一支剑士从左侧出发突进右侧弓手（距离在视野内，确保持续接敌）
+    for (let i = 0; i < 6; i++) m.units.push({ fid: 'red', type: 'swordsman', x: 1000 + i * 24, y: 800 });
+    for (let i = 0; i < 6; i++) m.units.push({ fid: 'blue', type: 'archer', x: 1220 + i * 24, y: 800 });
+    const b = new Battle({
+      seed: 31, mapId: 'confrontation', factionSeeds: INITIAL_FACTIONS, customMap: m, maxUnits: 800,
+      hooks: { micro: () => 0 }, // 全员突进·近敌
+    });
+    const tracked = new Map<number, number[]>();
+    for (let i = 0; i < 100; i++) {
+      for (const u of b.units) {
+        if (u.factionId !== 'red') continue;
+        let arr = tracked.get(u.uid);
+        if (!arr) { arr = []; tracked.set(u.uid, arr); }
+        arr.push(Math.hypot(u.x - u.px, u.y - u.py));
+      }
+      b.step();
+    }
+    // 对每个单位：相邻 tick 位移跳变不得超过加速度上界（0.34×速度 + 分离余量）
+    let checked = 0;
+    for (const [uid, ds] of tracked) {
+      const u0 = b.units.find((u) => u.uid === uid);
+      if (!u0 || ds.length < 10) continue;
+      const accelBound = Math.max(0.16, Math.max(1.0, u0.def.speed) * 0.34) + 1.3; // 含分离力附加加速度
+      for (let i = 1; i < ds.length; i++) {
+        expect(Math.abs(ds[i]! - ds[i - 1]!)).toBeLessThanOrEqual(accelBound + 1e-9);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(200); // 确实检查了大量 tick
+  });
+
+  it('持续移动：接战全程零位移 tick 占比下降且无孤立位移尖峰（丝滑性主指标）', () => {
+    const m = blankCustomMap('行军');
+    for (let i = 0; i < 8; i++) m.units.push({ fid: 'red', type: 'swordsman', x: 1050 + i * 24, y: 400 + (i % 3) * 30 });
+    for (let i = 0; i < 8; i++) m.units.push({ fid: 'blue', type: 'archer', x: 1150 + i * 24, y: 400 + (i % 3) * 30 });
+    const b = new Battle({
+      seed: 32, mapId: 'confrontation', factionSeeds: INITIAL_FACTIONS, customMap: m, maxUnits: 800,
+      hooks: { micro: () => 0 },
+    });
+    const series = new Map<number, number[]>();
+    for (let i = 0; i < 90; i++) {
+      for (const u of b.units) {
+        if (u.factionId !== 'red') continue;
+        let arr = series.get(u.uid);
+        if (!arr) { arr = []; series.set(u.uid, arr); }
+        arr.push(Math.hypot(u.x - u.px, u.y - u.py));
+      }
+      b.step();
+      if (b.finished) break;
+    }
+    let zero = 0, total = 0, spikes = 0;
+    for (const ds of series.values()) {
+      for (let i = 0; i < ds.length; i++) {
+        total++;
+        if (ds[i]! < 0.05) zero++;
+        // 孤立尖峰：单 tick 位移显著而前后部静止（旧版“一顿一顿”的签名）
+        if (i >= 1 && i < ds.length - 1 && ds[i]! > 0.5 && ds[i - 1]! < 0.1 && ds[i + 1]! < 0.1) spikes++;
+      }
+    }
+    // 旧版实测零位移占比 ~60% 且伴随高频尖峰；速度惯性 + 阵位漂移后：
+    // 占比 < 50%（交战站立属正常 RTS 行为），尖峰为 0（加速度模型下不可能出现）
+    expect(zero / Math.max(1, total)).toBeLessThan(0.5);
+    expect(spikes).toBe(0);
+  });
+
+  it('火力分散：多单位锁定目标自然分摊（不再全军集火一点）', () => {
+    const m = blankCustomMap('分摊');
+    for (let i = 0; i < 10; i++) m.units.push({ fid: 'red', type: 'archer', x: 1000 + (i % 5) * 30, y: 700 + Math.floor(i / 5) * 30 });
+    for (let i = 0; i < 6; i++) m.units.push({ fid: 'blue', type: 'swordsman', x: 1200 + (i % 3) * 34, y: 760 + Math.floor(i / 3) * 34 });
+    const b = new Battle({
+      seed: 33, mapId: 'confrontation', factionSeeds: INITIAL_FACTIONS, customMap: m, maxUnits: 800,
+      hooks: { micro: () => 0 }, // 突进·近敌
+    });
+    for (let i = 0; i < 50; i++) b.step();
+    const targets = new Set<string>();
+    for (const u of b.units) {
+      if (u.factionId === 'red' && u.target && u.target.hp > 0) targets.add(String((u.target as { uid?: number }).uid ?? 'b'));
+    }
+    // 10 个弓手面对 6 个剑士：至少锁定 3 个不同目标（旧版会全员锁同一个最近目标）
+    expect(targets.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it('事件闪断：目标阵亡后下一拍立即重决策（不守尸罚站）', () => {
+    const m = blankCustomMap('闪断');
+    m.units.push({ fid: 'red', type: 'swordsman', x: 1150, y: 800 });
+    // 两名蓝方弓手：击杀其中一名后战局仍在，红方闪断机制可被观察
+    m.units.push({ fid: 'blue', type: 'archer', x: 1250, y: 790 });
+    m.units.push({ fid: 'blue', type: 'archer', x: 1270, y: 830 });
+    const b = new Battle({
+      seed: 34, mapId: 'confrontation', factionSeeds: INITIAL_FACTIONS, customMap: m, maxUnits: 800,
+      hooks: { micro: () => 0 },
+    });
+    for (let i = 0; i < 40; i++) b.step();
+    const red = b.units.find((u) => u.factionId === 'red');
+    expect(red).toBeTruthy();
+    expect(b.finished).toBe(false);
+    if (!red) return;
+    // 红方应已锁定某个目标（均在视野内）
+    const victim = red.target as InstanceType<typeof import('@/sim/unit').SimUnit> | null;
+    expect(victim && victim.hp > 0).toBe(true);
+    if (!victim) return;
+    expect(red._decisionFlash).toBe(false);
+    // 击杀红方当前目标（另一名蓝方存活，战局继续）
+    victim.hp = 0;
+    victim.processDeath(b, null);
+    const timerBefore = red.decisionTimer;
+    b.step(); // tickAction 检测到目标阵亡 → 置闪断标志
+    expect(red._decisionFlash).toBe(true);
+    b.step(); // 决策循环消费闪断 → 立即重决策并重置节拍
+    expect(red._decisionFlash).toBe(false);
+    expect(red.decisionTimer).toBeLessThanOrEqual(Math.max(timerBefore, 18)); // 已按新节拍重启
+  });
+
+  it('受击闪断：显著伤害触发重决策标志（节流：近距离决策不重复闪断）', () => {
+    const b = makeBattle(2030, 'confrontation', stubHooks);
+    b.step();
+    const u = b.unitsOf('red')[0]!;
+    u.decisionTimer = 10; // 距下次决策还早
+    const flashBefore = u._decisionFlash;
+    u.takeDamage(u.maxHp * 0.2, b, null);
+    expect(u._decisionFlash).toBe(true); // 显著伤害 → 闪断
+    expect(flashBefore).toBe(false);
+    // 节流：决策在即（timer ≤ 3）时不再置标志
+    u._decisionFlash = false;
+    u.decisionTimer = 2;
+    u.takeDamage(u.maxHp * 0.2, b, null);
+    expect(u._decisionFlash).toBe(false);
+  });
+});

@@ -150,8 +150,8 @@ export class BattleScene extends Phaser.Scene {
       if (events) events.particleQuota = host.settings.particles;
       for (let i = 0; i < steps && !battle.finished; i++) battle.step();
       if (battle.finished) host.onBattleEnd();
-      // 机甲（每帧驱动）
-      this.controls.tick(dt * host.speed, battle);
+      // 机甲（每帧驱动；与倍速半解耦——高倍速下保持可控，避免 4×/8× 时失控漂移）
+      this.controls.tick(dt * Math.min(2, host.speed), battle);
 
       // 同步渲染：alpha = 本 tick 内的插值进度（0..1），
       // 消除"渲染帧事1~2个模拟tick"造成的顿挫（46/60/120Hz 均丝滑）

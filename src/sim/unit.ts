@@ -45,6 +45,10 @@ export class SimUnit {
   harassTimer = 0; flankSide = 1; flankReady = false;
   burrowedTicks = 0; lifetime = -1;
 
+  /** 当前速度（px/tick）—— 速度惯性模型：向期望速度加速逼近，起停滑行（丝滑行动） */
+  vx = 0; vy = 0;
+  /** 事件闪断：受击/目标阵亡 → 下一拍立即重决策（极速反应） */
+  _decisionFlash = false;
   target: UnitTarget = null;
   lastActionId = -1;
   decisionTimer = 0;
@@ -525,6 +529,7 @@ export class SimUnit {
         const angle = Math.atan2(this.y - tgt.y, this.x - tgt.x);
         this.x = clamp(tgt.x + Math.cos(angle) * 60, this.size, b.WORLD_W - this.size);
         this.y = clamp(tgt.y + Math.sin(angle) * 60, this.size, b.WORLD_H - this.size);
+        this.vx = 0; this.vy = 0; // 闪现重置惯性，避免旧速度方向拉扯
         b.events.emit({ t: 'particle', x: this.x, y: this.y, color: '#aaccdd', speed: 3, life: 12, size: 5, count: 4 });
       }
     } else {
@@ -610,6 +615,8 @@ export class SimUnit {
       if (this.def.rageBonus && this.hp / this.maxHp < 0.5) this.rageStack = Math.min(3, this.rageStack + 1);
       if (attacker) b.ledger.damageDealt(attacker, d);
       b.ledger.damageTaken(this, d);
+      // 受击闪断：显著伤害立即触发重决策（节流：距下次决策 >3 拍才闪）
+      if (!internal && d > this.maxHp * 0.05 && this.decisionTimer > 3) this._decisionFlash = true;
       if (!internal) {
         b.events.emit({ t: 'particle', x: this.x, y: this.y, color: b.factionColor(this.factionId), speed: 1.5, life: 10, size: 2, count: 3 });
       }

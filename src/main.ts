@@ -43,7 +43,7 @@ async function boot() {
   document.getElementById('menu-editor')!.addEventListener('click', () => showScreen('editor'));
   document.getElementById('menu-codex')!.addEventListener('click', () => showScreen('codex'));
   document.getElementById('menu-settings')!.addEventListener('click', () => showScreen('settings'));
-  document.getElementById('app-version')!.textContent = 'v1.3.0 · RSI 2D 丝滑版';
+  document.getElementById('app-version')!.textContent = 'v1.4.0 · RSI 丝滑引擎';
 
   app.ui.onBrainInfo();
 
