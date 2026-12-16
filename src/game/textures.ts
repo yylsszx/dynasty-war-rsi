@@ -25,6 +25,8 @@ export interface AtlasFull {
   baseFrameOf: (paletteIdx: number) => string;
   /** 调色板索引 → 预烘焙彩色箭矢帧 */
   arrowFrameOf: (paletteIdx: number) => string;
+  /** 调色板索引 → 预烘焙阵营地面环帧（精灵模式） */
+  gringFrameOf: (paletteIdx: number) => string;
   /** 血量比例 → 血条帧 */
   hpBarFrame: (frac: number) => string;
 }
@@ -33,7 +35,7 @@ export function buildAtlas(scene: Phaser.Scene): AtlasFull {
   const letters = Object.keys(UNIT_TYPES).map((k) => UNIT_TYPES[k]!.letter);
   const uniqLetters = [...new Set(letters)];
   const glyphRows = Math.ceil((uniqLetters.length + FACTION_PALETTE.length * 2 + 10) / GLYPH_COLS);
-  const extraRows = 9; // 通用元素
+  const extraRows = 16; // 通用元素 + 特效帧 + 地面环（余量充足）
   const rows = glyphRows + extraRows;
   const W = GLYPH_COLS * CELL;
   const H = rows * CELL;
@@ -422,6 +424,143 @@ export function buildAtlas(scene: Phaser.Scene): AtlasFull {
     c.stroke();
   });
 
+  // ——— 兵种差异化特效帧（Canvas 渲染器不支持 tint，颜色全部预烘焙）———
+  const mkRing = (name: string, inner: string, outer: string) => mkSimple(name, (c) => {
+    const g = c.createRadialGradient(0, 0, 8, 0, 0, 26);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.62, 'rgba(0,0,0,0)');
+    g.addColorStop(0.8, outer);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(0, 0, 26, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = inner;
+    c.lineWidth = 2.6;
+    c.beginPath();
+    c.arc(0, 0, 21, 0, Math.PI * 2);
+    c.stroke();
+  });
+  mkRing('fx:ring:orange', 'rgba(255,150,60,0.95)', 'rgba(255,90,20,0.55)');
+  mkRing('fx:ring:purple', 'rgba(190,120,255,0.95)', 'rgba(130,60,220,0.55)');
+  mkRing('fx:ring:green', 'rgba(120,235,150,0.95)', 'rgba(50,190,90,0.55)');
+  mkRing('fx:ring:gold', 'rgba(255,220,110,0.95)', 'rgba(255,180,40,0.55)');
+  mkRing('fx:ring:cyan', 'rgba(130,225,255,0.95)', 'rgba(50,160,230,0.55)');
+
+  const fxSlash = mkSimple('fx:slash', (c) => {
+    c.strokeStyle = 'rgba(255,255,255,0.95)';
+    c.lineWidth = 5;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.arc(0, 0, 20, -Math.PI * 0.42, Math.PI * 0.42);
+    c.stroke();
+    c.strokeStyle = 'rgba(255,235,190,0.45)';
+    c.lineWidth = 10;
+    c.beginPath();
+    c.arc(0, 0, 20, -Math.PI * 0.36, Math.PI * 0.36);
+    c.stroke();
+  });
+  const fxBreath = mkSimple('fx:breath', (c) => {
+    const g = c.createLinearGradient(0, 0, 46, 0);
+    g.addColorStop(0, 'rgba(255,200,80,0.85)');
+    g.addColorStop(0.5, 'rgba(255,120,30,0.55)');
+    g.addColorStop(1, 'rgba(255,60,10,0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.moveTo(4, -5);
+    c.lineTo(46, -24);
+    c.lineTo(46, 24);
+    c.lineTo(4, 5);
+    c.closePath();
+    c.fill();
+    c.fillStyle = 'rgba(255,240,180,0.8)';
+    c.beginPath();
+    c.arc(8, 0, 4, 0, Math.PI * 2);
+    c.fill();
+  });
+  const fxHeal = mkSimple('fx:heal', (c) => {
+    const g = c.createRadialGradient(0, 0, 2, 0, 0, 20);
+    g.addColorStop(0, 'rgba(160,255,190,0.9)');
+    g.addColorStop(1, 'rgba(80,220,120,0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(0, 0, 20, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = '#eafff0';
+    c.fillRect(-2.5, -9, 5, 18);
+    c.fillRect(-9, -2.5, 18, 5);
+  });
+  const fxCrit = mkSimple('fx:crit', (c) => {
+    const g = c.createRadialGradient(0, 0, 2, 0, 0, 22);
+    g.addColorStop(0, 'rgba(255,255,220,0.95)');
+    g.addColorStop(0.4, 'rgba(255,215,90,0.75)');
+    g.addColorStop(1, 'rgba(255,180,40,0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(0, 0, 22, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = 'rgba(255,245,200,0.95)';
+    c.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      c.beginPath();
+      c.moveTo(Math.cos(a) * 8, Math.sin(a) * 8);
+      c.lineTo(Math.cos(a) * 20, Math.sin(a) * 20);
+      c.stroke();
+    }
+  });
+  const fxPortal = mkSimple('fx:portal', (c) => {
+    for (let k = 0; k < 3; k++) {
+      c.strokeStyle = `rgba(${170 + k * 20},${90 + k * 40},${255},${0.85 - k * 0.22})`;
+      c.lineWidth = 3 - k * 0.7;
+      c.beginPath();
+      for (let t = 0; t <= 1.001; t += 0.05) {
+        const a = t * Math.PI * 2.6 + k * 2.1;
+        const r = 4 + t * 20;
+        const x = Math.cos(a) * r, y = Math.sin(a) * r;
+        if (t === 0) c.moveTo(x, y); else c.lineTo(x, y);
+      }
+      c.stroke();
+    }
+  });
+  const projBullet = mkSimple('proj:bullet', (c) => {
+    const g = c.createLinearGradient(-10, 0, 8, 0);
+    g.addColorStop(0, 'rgba(255,220,120,0)');
+    g.addColorStop(0.6, 'rgba(255,230,150,0.85)');
+    g.addColorStop(1, 'rgba(255,255,230,1)');
+    c.fillStyle = g;
+    c.fillRect(-10, -1.6, 18, 3.2);
+    c.fillStyle = '#fff8dd';
+    c.beginPath();
+    c.arc(7, 0, 2.4, 0, Math.PI * 2);
+    c.fill();
+  });
+
+  // ——— 阵营地面环（精灵模式下的脚下标识，17 色预烘焙）———
+  const gringFrames: string[] = FACTION_PALETTE.map((color, i) => {
+    const idx = register(`gring:${i}`);
+    const done = at(idx);
+    const r = 15;
+    ctx.save();
+    ctx.scale(1, 0.62);
+    const g = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.72, 'rgba(0,0,0,0)');
+    g.addColorStop(0.86, shade(color, 0.85));
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = shade(color, 1.35);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    done();
+    return `gring:${i}`;
+  });
   // 注册纹理与帧
   if (scene.textures.exists('atlas')) scene.textures.remove('atlas');
   const tex = scene.textures.createCanvas('atlas', W, H)!;
@@ -441,16 +580,22 @@ export function buildAtlas(scene: Phaser.Scene): AtlasFull {
     arrowFrameOf: (paletteIdx: number) => arrowFrames[Math.max(0, Math.min(arrowFrames.length - 1, paletteIdx))],
     hpBarFrame: (frac: number) => (frac > 0.5 ? hpGreen : frac > 0.25 ? hpOrange : hpRed),
     // 键与注册名（冒号风格）严格一致 —— views/layers 以此查询；驼峰为兼容别名
+    /** 调色板索引 → 预烘焙地面环帧（精灵模式阵营标识） */
+    gringFrameOf: (paletteIdx: number) => gringFrames[Math.max(0, Math.min(gringFrames.length - 1, paletteIdx))],
     frames: {
       'bar:bg': barBg, 'bar:hp': hpGreen, 'bar:st': barSt,
       'ring:sel': ringSel, 'ring:aura': ringAura, 'ring:elite': ringElite, 'ring:spawn': ringSpawn,
       'unit:shadow': shadow, 'unit:flash': flash,
-      'proj:arrow': arrowFrames[0]!, 'proj:magic': projMagic, 'proj:heal': projHeal, 'proj:lob': projLob,
+      'proj:arrow': arrowFrames[0]!, 'proj:magic': projMagic, 'proj:heal': projHeal, 'proj:lob': projLob, 'proj:bullet': projBullet,
       'icon:burn': iconBurn, 'icon:freeze': iconFreeze, 'icon:dance': iconDance,
       'rally:flag': flag, 'pip:star': star, dot,
+      'fx:slash': fxSlash, 'fx:breath': fxBreath, 'fx:heal': fxHeal, 'fx:crit': fxCrit, 'fx:portal': fxPortal,
+      'fx:ring:orange': 'fx:ring:orange', 'fx:ring:purple': 'fx:ring:purple',
+      'fx:ring:green': 'fx:ring:green', 'fx:ring:gold': 'fx:ring:gold', 'fx:ring:cyan': 'fx:ring:cyan',
       barBg, barHp: hpGreen, barSt, ringSel, ringAura, ringElite, ringSpawn,
-      projArrow: arrowFrames[0]!, projMagic, projHeal, projLob,
+      projArrow: arrowFrames[0]!, projMagic, projHeal, projLob, projBullet,
       iconBurn, iconFreeze, iconDance, flag, star, shadow, flash,
+      fxSlash, fxBreath, fxHeal, fxCrit, fxPortal,
     },
   };
 }

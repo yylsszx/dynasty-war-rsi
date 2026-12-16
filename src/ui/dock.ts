@@ -20,6 +20,7 @@ export function initDock(app: App) {
       <button data-tab="orders">战令</button>
       <button data-tab="tech">科技</button>
       <button data-tab="mech">机甲</button>
+      <button data-tab="briefing">简报<i class="tab-dot"></i></button>
       <button data-tab="intel">军情</button>
     </div>
     <div class="dock-body">

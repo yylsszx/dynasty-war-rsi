@@ -4,26 +4,44 @@ import type { BattleScene } from '@/game/scene';
 import { VIEW_W, VIEW_H } from '@/game/viewproj';
 
 /**
- * 战场操控 —— 相机（拖拽平移/双指捏合/滚轮缩放）+ 点击（召唤/建造/集结/选中）。
+ * 战场操控 —— 极致丝滑触控：
+ * · 单指拖拽 = 1:1 直Manipulation平移（零延迟），松手惯性滑行（指数衰减 + 边界橡皮筋）
+ * · 双指捏合 = 以两指中点为锚的缩放（缩放期间可同时平移，目标值 + 帧间平滑逼近）
+ * · 滚轮 = 平滑变焦（光标锚定）
+ * · 手势：轻点（选中/召唤/建造/集结）· 长按（查看单位）· 双击（放大）· 双指双击（缩小）
  * 开发者机甲：移动端双摇杆 / 桌面 WASD + 空格蓄能光束 + E 冲刺。
  */
 export interface ControlActions {
   onTapWorld(x: number, y: number): void;
-  onTapUnit(x: number, y: number): void;
+  onTapUnit(x: number, y: number, longPress?: boolean): void;
   onMechMove(dx: number, dy: number, dt: number): void;
   onMechAim(active: boolean, angle: number, holdMs: number): void;
   onMechDash(): void;
 }
 
+export { CamState } from '@/game/camstate';
+import { CamState } from '@/game/camstate';
+
+interface PtrRec {
+  x: number; y: number; sx: number; sy: number; t: number;
+  vx: number; vy: number; lt: number; // 速度采样
+}
+
 export class Controls {
   private scene: Phaser.Scene;
   private actions: ControlActions;
-  private pointers = new Map<number, { x: number; y: number; sx: number; sy: number; t: number }>();
-  private pinchDist: number | null = null;
+  private pointers = new Map<number, PtrRec>();
   private dragMoved = 0;
   private keys: Record<string, boolean> = {};
   private beamHoldStart: number | null = null;
   private aimAngle = 0;
+  camS = new CamState();
+  /** 手势状态 */
+  private lastTapT = 0;
+  private lastTapX = 0;
+  private lastTapY = 0;
+  private longPressTimer: number | null = null;
+  private pinchStart: { dist: number; zoom: number } | null = null;
   // 摇杆
   joyLeft: { active: boolean; dx: number; dy: number } = { active: false, dx: 0, dy: 0 };
   joyRight: { active: boolean; dx: number; dy: number } = { active: false, dx: 0, dy: 0 };
@@ -36,33 +54,55 @@ export class Controls {
 
     const markUserCam = () => { (scene as BattleScene).userCam = true; };
 
+    scene.input.addPointer(3); // 多点触控余量
     scene.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      this.pointers.set(p.id, { x: p.x, y: p.y, sx: p.x, sy: p.y, t: Date.now() });
+      const now = Date.now();
+      this.pointers.set(p.id, { x: p.x, y: p.y, sx: p.x, sy: p.y, t: now, vx: 0, vy: 0, lt: now });
       this.dragMoved = 0;
+      this.cancelLongPress();
+      if (this.pointers.size === 1) {
+        // 长按检测（单指且未拖动时触发查看）
+        this.longPressTimer = window.setTimeout(() => {
+          if (this.pointers.size === 1 && this.dragMoved < 10) {
+            this.longPressTimer = null;
+            this.handleLongPress(p.x, p.y);
+          }
+        }, 430);
+      }
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
-        this.pinchDist = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+        this.pinchStart = { dist: Math.hypot(a!.x - b!.x, a!.y - b!.y), zoom: this.camS.tz };
+        markUserCam();
       }
     });
 
     scene.input.on('pointermove', (p: Phaser.Input.Pointer) => {
       const rec = this.pointers.get(p.id);
       if (!rec) return;
+      const now = Date.now();
+      const dt = Math.max(1, now - rec.lt);
       const dx = p.x - rec.x, dy = p.y - rec.y;
+      rec.vx = (dx / dt) * 1000 * 0.6 + rec.vx * 0.4; // 平滑速度采样
+      rec.vy = (dy / dt) * 1000 * 0.6 + rec.vy * 0.4;
+      rec.lt = now;
       rec.x = p.x; rec.y = p.y;
       this.dragMoved += Math.abs(dx) + Math.abs(dy);
       if (this.pointers.size === 1) {
-        cam.scrollX -= dx / cam.zoom;
-        cam.scrollY -= dy / cam.zoom;
-      } else if (this.pointers.size === 2) {
+        if (this.dragMoved > 10) this.cancelLongPress();
+        markUserCam();
+        this.camS.panBy(dx, dy);
+        this.camS.vcx = 0; this.camS.vcy = 0; // 拖拽中无惯性
+      } else if (this.pointers.size === 2 && this.pinchStart) {
         const [a, b] = [...this.pointers.values()];
+        const mx = (a!.x + b!.x) / 2, my = (a!.y + b!.y) / 2;
         const d = Math.hypot(a!.x - b!.x, a!.y - b!.y);
-        if (this.pinchDist && d > 4) {
-          markUserCam();
-          const before = cam.zoom;
-          cam.setZoom(Phaser.Math.Clamp(before * (d / this.pinchDist), 0.14, 3));
-          this.pinchDist = d;
-          this.keepCursor(p, before);
+        if (d > 8 && this.pinchStart.dist > 8) {
+          // 以中点为锚：捏合缩放 + 双指平移（同一公式）
+          const w = this.camS.screenToWorld(mx, my);
+          this.camS.anchor = { sx: mx, sy: my, wx: w.x, wy: w.y };
+          this.camS.tz = this.camS.clampZoom(this.pinchStart.zoom * (d / this.pinchStart.dist));
+          this.camS.cx = w.x - (mx - this.camS.viewW / 2) / this.camS.tz;
+          this.camS.cy = w.y - (my - this.camS.viewH / 2) / this.camS.tz;
         }
       }
     });
@@ -70,12 +110,24 @@ export class Controls {
     const endPointer = (p: Phaser.Input.Pointer) => {
       const rec = this.pointers.get(p.id);
       this.pointers.delete(p.id);
-      if (this.pointers.size < 2) this.pinchDist = null;
+      this.cancelLongPress();
+      if (this.pointers.size < 2) this.pinchStart = null;
       if (!rec) return;
       const dist = Math.hypot(p.x - rec.sx, p.y - rec.sy);
       const time = Date.now() - rec.t;
-      if (dist < 14 && time < 400 && this.pointers.size === 0) {
-        this.handleTap(p.x, p.y);
+      if (this.pointers.size === 0) {
+        if (dist < 12 && time < 260) {
+          this.handleTapGesture(p.x, p.y);
+        } else if (dist >= 12) {
+          // 惯性滑行（世界速度 = 屏幕速度 / zoom；上限防高速甩屏失控）
+          const MAXV = 2600;
+          const vx = Math.max(-MAXV, Math.min(MAXV, rec.vx / this.camS.z));
+          const vy = Math.max(-MAXV, Math.min(MAXV, rec.vy / this.camS.z));
+          if (Math.hypot(vx, vy) > 60) {
+            this.camS.vcx = -vx;
+            this.camS.vcy = -vy;
+          }
+        }
       }
     };
     scene.input.on('pointerup', endPointer);
@@ -83,10 +135,8 @@ export class Controls {
 
     scene.input.on('wheel', (p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
       markUserCam();
-      const cam2 = scene.cameras.main;
-      const before = cam2.zoom;
-      cam2.setZoom(Phaser.Math.Clamp(before * (dy < 0 ? 1.12 : 1 / 1.12), 0.14, 3));
-      this.keepCursor(p, before);
+      const cur = this.camS.tz;
+      this.camS.zoomAt(p.x, p.y, cur * (dy < 0 ? 1.18 : 1 / 1.18));
     });
 
     // 键盘（机甲）
@@ -105,19 +155,68 @@ export class Controls {
     });
   }
 
-  private keepCursor(p: Phaser.Input.Pointer, beforeZoom: number) {
-    const cam = this.scene.cameras.main;
-    // 保持指针下的世界点不动
-    const wx = (p.x - cam.width / 2) / beforeZoom + cam.midPoint.x;
-    const wy = (p.y - cam.height / 2) / beforeZoom + cam.midPoint.y;
-    cam.centerOn(wx, wy);
+  private cancelLongPress() {
+    if (this.longPressTimer !== null) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  /** 双击/双指双击缩放 */
+  private handleTapGesture(px: number, py: number) {
+    const now = Date.now();
+    const isDouble = now - this.lastTapT < 300 && Math.hypot(px - this.lastTapX, py - this.lastTapY) < 42;
+    this.lastTapT = now;
+    this.lastTapX = px;
+    this.lastTapY = py;
+    if (isDouble) {
+      this.camS.zoomAt(px, py, this.camS.tz * 1.6);
+      return;
+    }
+    this.handleTap(px, py);
   }
 
   private handleTap(px: number, py: number) {
-    const cam = this.scene.cameras.main;
-    const w = cam.getWorldPoint(px, py);
+    const w = this.camS.screenToWorld(px, py);
     if (w.x < 0 || w.x > VIEW_W || w.y < 0 || w.y > VIEW_H) return;
     this.actions.onTapUnit(w.x, w.y);
+  }
+
+  private handleLongPress(px: number, py: number) {
+    const w = this.camS.screenToWorld(px, py);
+    if (w.x < 0 || w.x > VIEW_W || w.y < 0 || w.y > VIEW_H) return;
+    this.actions.onTapUnit(w.x, w.y, true);
+  }
+
+  /** 适配战场（初始/换图） */
+  fitCamera() {
+    const s = this.camS;
+    s.viewW = this.scene.scale.width;
+    s.viewH = this.scene.scale.height;
+    s.tz = Math.max(s.minZoom, Math.min(s.viewW / VIEW_W, s.viewH / VIEW_H) * 1.18);
+    s.z = s.tz;
+    s.cx = VIEW_W / 2;
+    s.cy = VIEW_H / 2;
+    s.anchor = null;
+    s.vcx = 0; s.vcy = 0;
+  }
+
+  /** 小地图点击直达（带平滑过渡） */
+  centerOnWorld(x: number, y: number) {
+    this.camS.vcx = 0; this.camS.vcy = 0;
+    // 平滑飞行：设一个短惯性代替瞬移（保持手感）
+    this.camS.cx = x; this.camS.cy = y;
+  }
+
+  /** 每帧：相机推进（在 scene.update 中于渲染前调用） */
+  update(dt: number) {
+    const s = this.camS;
+    s.viewW = this.scene.scale.width;
+    s.viewH = this.scene.scale.height;
+    s.step(dt);
+    const cam = this.scene.cameras.main;
+    cam.setZoom(s.z);
+    cam.centerOn(s.cx, s.cy);
   }
 
   /** 每帧驱动机甲 */

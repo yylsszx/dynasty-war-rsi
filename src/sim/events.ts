@@ -8,12 +8,13 @@ export type SimEvent =
   | { t: 'toast'; msg: string }
   | { t: 'tactic'; text: string }
   | { t: 'shake'; power: number }
-  | { t: 'kill'; x: number; y: number; factionId: string; killerType: string }
+  | { t: 'kill'; x: number; y: number; factionId: string; killerType: string; victimType?: string }
   | { t: 'spawn'; x: number; y: number; factionId: string; color: string }
   | { t: 'levelup'; x: number; y: number; unitName: string; level: number; factionId: string }
   | { t: 'evo'; x: number; y: number; unitName: string; dir: string; lv: number; factionId: string }
   | { t: 'order'; factionId: string; order: string }
-  | { t: 'promote'; factionId: string; childType: string; generation: number };
+  | { t: 'promote'; factionId: string; childType: string; generation: number }
+  | { t: 'fx'; kind: 'slash' | 'bolt' | 'breath' | 'ring' | 'heal' | 'portal' | 'crit'; x: number; y: number; x2?: number; y2?: number; angle?: number; color?: string };
 
 export class EventSink {
   events: SimEvent[] = [];

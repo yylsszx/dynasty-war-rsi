@@ -4,7 +4,7 @@ import type { Battle } from '@/sim/battle';
 import type { SimUnit } from '@/sim/unit';
 import type { SimBuilding } from '@/sim/building';
 
-export type ProjectileKind = 'arrow' | 'magic' | 'heal' | 'lob';
+export type ProjectileKind = 'arrow' | 'magic' | 'heal' | 'lob' | 'bullet';
 export type ProjectileTarget = SimUnit | SimBuilding | null;
 
 /**
@@ -46,7 +46,7 @@ export class Projectile {
     this.freezeChance = opts.freezeChance ?? 0;
     this.color = opts.color ?? '#ffffff';
     this.target = opts.target ?? null;
-    this.speed = this.kind === 'magic' ? 5 : this.kind === 'lob' ? 4 : this.kind === 'heal' ? 6 : 7;
+    this.speed = this.kind === 'magic' ? 5 : this.kind === 'lob' ? 4 : this.kind === 'heal' ? 6 : this.kind === 'bullet' ? 13 : 7;
     const tx = opts.target ? opts.target.x : opts.dest!.x;
     const ty = opts.target ? opts.target.y : opts.dest!.y;
     this.destX = tx; this.destY = ty;

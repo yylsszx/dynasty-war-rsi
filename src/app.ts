@@ -4,6 +4,7 @@ import { EventSink, type SimEvent } from '@/sim/events';
 import { SimUnit } from '@/sim/unit';
 import { FactionState } from '@/sim/faction';
 import { Commander } from '@/sim/commander';
+import { BriefingTracker, type Briefing } from '@/sim/briefing';
 import { Brain, type RecorderHooks } from '@/rl/brain';
 import { Trainer } from '@/rl/trainer';
 import { serializeNet, rebuildNet, normFrom, type BrainFile } from '@/rl/serialize';
@@ -68,6 +69,7 @@ export class App {
   customMap: CustomMapData | null = null;
   battleNo = 0;
   recorder: RecorderHooks | null = null;
+  briefing: BriefingTracker | null = null;
   private updateRng = new Rng(0xA11CE);
 
   /** UI 注入的回调 */
@@ -78,6 +80,7 @@ export class App {
     onBattleStateChange: () => {},
     onInspectChange: () => {},
     onBrainInfo: () => {},
+    onBriefing: (_b: Briefing) => {},
   };
 
   constructor() {
@@ -228,6 +231,7 @@ export class App {
       events: this.battleEvents,
     });
     this.battle = b;
+    this.briefing = new BriefingTracker(1800);
     const mode = this.settings.onlineLearning ? 'deploy-record' : 'deploy';
     this.recorder = this.brain.battleHooksFor(b, mode, 900000);
     this.playerMech = null;
@@ -282,6 +286,15 @@ export class App {
     } else if (e.t === 'kill') {
       this.ui.onBattleStateChange();
     }
+    if (this.battle && this.briefing && (e.t === 'kill' || e.t === 'order' || e.t === 'log')) {
+      this.briefing.note(this.battle, e);
+    }
+  }
+
+  /** 简报采样（场景每帧驱动，到点产出新刊） */
+  onBriefingTick(b: Battle) {
+    const br = this.briefing?.sample(b);
+    if (br) this.ui.onBriefing(br);
   }
 
   onMechMove(dx: number, dy: number, dt: number) {
@@ -307,7 +320,7 @@ export class App {
     this.battleEvents?.emit({ t: 'particle', x: mech.x, y: mech.y, color: '#FFD700', speed: 4, life: 15, size: 8, count: 6 });
   }
 
-  onTapUnit(x: number, y: number) {
+  onTapUnit(x: number, y: number, longPress = false) {
     if (!this.battle) return;
     // 先找单位（半径 28 世界单位）
     let best: SimUnit | null = null, bd = 28;
@@ -320,6 +333,7 @@ export class App {
       this.ui.onInspectChange();
       return;
     }
+    if (longPress) return; // 长按空地不触发召唤（防误触）
     this.onTapWorld(x, y);
   }
 

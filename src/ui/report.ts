@@ -25,8 +25,13 @@ export function initReport(app: App) {
   app.ui.onBattleStateChange = () => {
     const b = app.battle;
     if (!b) return;
+    // 新对局（未结束态）→ 确保战报弹窗关闭，杜绝残留遮挡吞掉触控
+    if (!b.finished) {
+      modal.classList.add('hidden');
+      return;
+    }
     // 检视器/阵营栏等刷新由各自 tick 负责；这里只在终局弹战报
-    if (!b.finished || shownFor === `${app.battleNo}`) return;
+    if (shownFor === `${app.battleNo}`) return;
     shownFor = `${app.battleNo}`;
     const r = b.result!;
     const winnerName = r.winner ? b.factionName(r.winner) : '无（两败俱伤）';

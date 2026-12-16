@@ -295,6 +295,7 @@ export class SimUnit {
         if (b.units.length < CONFIG.maxUnits) {
           const child = this.type === 'vineSpawner' ? 'spore' : 'emberSpawn';
           b.spawnUnit(this.factionId, child, this.x + b.rng.float(-22, 22), this.y + b.rng.float(-22, 22));
+          ev.emit({ t: 'fx', kind: 'portal', x: this.x, y: this.y });
           this._spawnerTimer = cfg.spawnInterval;
         }
       } else this._spawnerTimer--;
@@ -331,6 +332,7 @@ export class SimUnit {
         const st = b.rng.chance(0.5) ? 'swordsman' : 'mage';
         const nu = b.spawnUnit(this.factionId, st, sx, sy);
         if (nu) {
+          ev.emit({ t: 'fx', kind: 'portal', x: sx, y: sy });
           nu.level = 2; nu.hpBonus = 20; nu.dmgBonus = 5;
           nu.applyEvoEffects(); nu.hp = nu.maxHp;
           ev.emit({ t: 'log', msg: `${b.factionName(this.factionId)} 神谕者召唤了${UNIT_TYPES[st].name}守护者` });
@@ -385,7 +387,9 @@ export class SimUnit {
     } else if (this._turretCd > 0) this._turretCd--;
     if (cfg.summon && this._summonCd <= 0) {
       if (b.units.length < CONFIG.maxUnits) {
-        b.spawnUnit(this.factionId, 'beastPet', this.x + b.rng.float(-30, 30), this.y + b.rng.float(-30, 30));
+        const px = this.x + b.rng.float(-30, 30), py = this.y + b.rng.float(-30, 30);
+        b.spawnUnit(this.factionId, 'beastPet', px, py);
+        ev.emit({ t: 'fx', kind: 'portal', x: px, y: py });
         this._summonCd = 480;
       }
     } else if (this._summonCd > 0) this._summonCd--;
@@ -452,8 +456,8 @@ export class SimUnit {
     let fd = (this.damage * (0.9 + this.level * 0.1)) * b.factionSnapshot(this.factionId).atk;
     fd *= this.attackMultiplier(b, isBuilding);
 
-    if (this.type === 'assassin' && b.rng.chance(cfg.critChance ?? 0.35)) fd *= 1.8;
-    if (this.type === 'sniper' && b.rng.chance(cfg.critChance ?? 0.45)) fd *= 2.2;
+    if (this.type === 'assassin' && b.rng.chance(cfg.critChance ?? 0.35)) { fd *= 1.8; b.events.emit({ t: 'fx', kind: 'crit', x: tgt.x, y: tgt.y }); }
+    if (this.type === 'sniper' && b.rng.chance(cfg.critChance ?? 0.45)) { fd *= 2.2; b.events.emit({ t: 'fx', kind: 'crit', x: tgt.x, y: tgt.y }); }
     if (this.type === 'crossbow') fd *= cfg.armorPierce ?? 1.2;
     if (this.type === 'longbow') fd *= cfg.precision ?? 1.25;
     if (this.type === 'musketeer') fd *= 1.35;
@@ -490,6 +494,7 @@ export class SimUnit {
         { x: this.x, y: this.y, target: tu, damage: healAmt, factionId: this.factionId, kind: 'heal', color: '#7cc98a' },
         b,
       );
+      b.events.emit({ t: 'fx', kind: 'heal', x: tu.x, y: tu.y });
       b.ledger.healCast(this, healAmt);
       return;
     }
@@ -497,7 +502,8 @@ export class SimUnit {
     const ranged = this.range >= 80;
     if (ranged) {
       const magic = cfg.category === 'magic';
-      const kind = cfg.lobAttack ? 'lob' : magic ? 'magic' : 'arrow';
+      const gun = cfg.gunpowder === true || this.type === 'sniper' || this.type === 'musketeerCavalry';
+      const kind = cfg.lobAttack ? 'lob' : gun ? 'bullet' : magic ? 'magic' : 'arrow';
       const aoeR = cfg.elementalAoe ? 42 : cfg.lobAttack ? 60 : cfg.splash ? 50 : 0;
       const splash = cfg.elementalAoe ?? (cfg.lobAttack ? 0.4 : cfg.splash ?? 1);
       if ((cfg.multiShot ?? 0) > 1) {
@@ -534,6 +540,7 @@ export class SimUnit {
       }
     } else {
       // 近战直接结算
+      b.events.emit({ t: 'fx', kind: 'slash', x: tgt.x, y: tgt.y, angle: this.facing });
       if (cfg.chainLightning) {
         const list = b.borrowScratchUnits();
         b.spatial.collectUnits(tgt.x, tgt.y, 80, list);
@@ -541,10 +548,12 @@ export class SimUnit {
         if (near.length > 0) {
           const nt = b.rng.pick(near);
           nt.takeDamage(fd * 0.5, b, this);
+          b.events.emit({ t: 'fx', kind: 'bolt', x: this.x, y: this.y, x2: nt.x, y2: nt.y });
           b.events.emit({ t: 'particle', x: nt.x, y: nt.y, color: '#ffff00', speed: 3, life: 8, size: 4, count: 3 });
         }
       }
       if (cfg.breath) {
+        b.events.emit({ t: 'fx', kind: 'breath', x: this.x, y: this.y, angle: this.facing });
         const list = b.borrowScratchUnits();
         b.spatial.collectUnits(this.x, this.y, 70, list);
         for (const u of list) {
@@ -559,6 +568,7 @@ export class SimUnit {
       if (!isBuilding) tu.takeDamage(fd, b, this);
       else (tgt as SimBuilding).takeDamage(fd, b);
       if (cfg.splash) {
+        b.events.emit({ t: 'fx', kind: 'ring', x: tgt.x, y: tgt.y, color: 'orange' });
         const list = b.borrowScratchUnits();
         b.spatial.collectUnits(tgt.x, tgt.y, 50, list);
         for (const u of list) {
@@ -634,7 +644,7 @@ export class SimUnit {
     this._deathProcessed = true;
     this.hp = 0;
     const ev = b.events;
-    ev.emit({ t: 'kill', x: this.x, y: this.y, factionId: this.factionId, killerType: attacker?.type ?? '' });
+    ev.emit({ t: 'kill', x: this.x, y: this.y, factionId: this.factionId, killerType: attacker?.type ?? '', victimType: this.type });
     ev.emit({ t: 'particle', x: this.x, y: this.y, color: '#ffaa00', speed: 3, life: 20, size: 3, count: 8 });
     ev.emit({ t: 'particle', x: this.x, y: this.y, color: '#ffffff', speed: 4, life: 12, size: 5, count: 1 });
     this.fitness += CONFIG.fitnessOnDeath;
