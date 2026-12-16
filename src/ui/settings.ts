@@ -37,6 +37,13 @@ export function initSettings(app: App) {
     saveSettings(st);
   });
 
+  const aimode = $('st-aimode') as HTMLSelectElement;
+  aimode.value = st.aiMode;
+  aimode.addEventListener('change', () => {
+    st.aiMode = aimode.value as typeof st.aiMode;
+    saveSettings(st);
+  });
+
   $('settings-save').addEventListener('click', () => {
     saveSettings(st);
     showScreen('menu');
@@ -46,7 +53,7 @@ export function initSettings(app: App) {
   // 开源素材署名
   const credit = document.createElement('div');
   credit.style.cssText = 'font-size:10px;color:#9a9689;line-height:1.8;margin-top:10px';
-  credit.innerHTML = '单位精灵来自 <a href="https://github.com/open-duelyst/duelyst" target="_blank" rel="noopener" style="color:#c8a96e">Open Duelyst</a>（CC0 公有领域）· 引擎 <a href="https://phaser.io" target="_blank" rel="noopener" style="color:#c8a96e">Phaser 3</a>（MIT）';
+  credit.innerHTML = '画面纹样全部由 Canvas 程序化绘制（水墨舆图风 · 零外部美术资产）· 引擎 <a href="https://phaser.io" target="_blank" rel="noopener" style="color:#c8a96e">Phaser 3</a>（MIT）';
   $('settings-back').parentElement!.appendChild(credit);
 
   const refresh = () => {

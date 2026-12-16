@@ -3,29 +3,29 @@ import type { Battle } from '@/sim/battle';
 import type { SimUnit } from '@/sim/unit';
 import type { SimBuilding } from '@/sim/building';
 import type { AtlasFull } from '@/game/textures';
-import type { SpriteLib, FrameDef, AnimName } from '@/game/sprites';
+import { UNIT_GLYPHS } from '@/data/units';
+import { BUILDING_GLYPHS } from '@/data/buildings';
 import { EVO_DIRECTIONS } from '@/data/units';
 import { paletteIndex } from '@/data/factions';
 
 /**
- * 视图池 —— sim 实体 → Phaser 精灵（uid 索引，增删同步）。
- * 精灵模式：Open Duelyst 帧动画（idle/run/attack）+ 阵营地面环 + 柔影 +
- *           血条/耐力条/进化条 + 精英环/护盾环 + 状态图标 + 等级星；
- *           死亡 → 死亡动画池（kill 事件驱动，一次性播完淡出）。
- * 回退模式：无精灵数据时保留原版"彩圆白字"形式。
- * 丝滑关键：sim 为 60tps 固定步长，渲染帧率任意（46/60/120Hz…），
- * 每帧按 alpha∈[0,1) 在上一 tick 位置(px,py)与当前位置(x,y)之间插值；
- * 玩家机甲每帧直移，不插值。
+ * 视图池（v2.0 水墨令牌风）—— sim 实体 → 将棋驹令牌棋子。
+ * 单位 = 阵营地面环 + 墨影 + 五边形令牌（阵营缘环）+ 汉字兵符 + 朝向墨签 +
+ *        （统帅/部曲首领）军旗 + 血条/耐力条/进化条 + 精英环/护盾环 + 状态图标/等级星。
+ * 死亡 = 墨溅（fx:inkdeath）+ 阵营色墨点飞散。
+ * 丝滑：sim 60tps 固定步长，渲染按 alpha∈[0,1) 在 (px,py)→(x,y) 插值；
+ *       朝向墨签角度做最短弧插值（平滑转向）；玩家机甲每帧直移不插值。
  */
 
 interface UnitView {
   root: Phaser.GameObjects.Container;
   shadow: Phaser.GameObjects.Image;
+  gring: Phaser.GameObjects.Image;
+  token: Phaser.GameObjects.Image;
   glyph: Phaser.GameObjects.Image;
-  letter: Phaser.GameObjects.Image;
-  spr: Phaser.GameObjects.Image | null;
-  gring: Phaser.GameObjects.Image | null;
+  tick: Phaser.GameObjects.Image;
   flash: Phaser.GameObjects.Image;
+  banner: Phaser.GameObjects.Image | null;
   hpBg: Phaser.GameObjects.Image;
   hpFg: Phaser.GameObjects.Image;
   stFg: Phaser.GameObjects.Image;
@@ -35,21 +35,17 @@ interface UnitView {
   auraRing: Phaser.GameObjects.Image;
   stars: Phaser.GameObjects.Image[];
   uid: number;
-  // —— 动画状态（仅精灵模式）——
-  anim: AnimName;
-  animIdx: number;
-  animAcc: number;
-  attackT: number;
-  prevAtk: number;
-  faceLeft: boolean;
-  curFrame: string;
   dispH: number;
+  /** 朝向墨签平滑角 */
+  tickAng: number;
+  bannerT: number;
 }
 
 interface BuildingView {
   root: Phaser.GameObjects.Container;
+  gring: Phaser.GameObjects.Image;
+  token: Phaser.GameObjects.Image;
   glyph: Phaser.GameObjects.Image;
-  letter: Phaser.GameObjects.Image;
   hpBg: Phaser.GameObjects.Image;
   hpFg: Phaser.GameObjects.Image;
   levelPips: Phaser.GameObjects.Image[];
@@ -68,36 +64,40 @@ interface ParticleView {
   active: boolean;
 }
 
-interface DyingView {
+interface InkDeathView {
   root: Phaser.GameObjects.Container;
-  spr: Phaser.GameObjects.Image;
-  shadow: Phaser.GameObjects.Image;
-  type: string;
-  frames: FrameDef[];
-  idx: number;
-  acc: number;
-  fps: number;
+  img: Phaser.GameObjects.Image;
+  glyph: Phaser.GameObjects.Image | null;
+  t: number;
+  dur: number;
   sc: number;
-  faceLeft: boolean;
-  phase: 'anim' | 'fade';
-  fadeT: number;
 }
 
 const STATUS_CAP = 600;
-const DYING_CAP = 96;
+const INK_CAP = 96;
+
+/** 最短弧角插值 */
+function lerpAngle(a: number, b: number, t: number): number {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
 
 export class ViewPools {
   private scene: Phaser.Scene;
   private atlas: AtlasFull;
-  private lib: SpriteLib | null = null;
   private unitLayer: Phaser.GameObjects.Container;
   private fxLayer: Phaser.GameObjects.Container;
   units = new Map<number, UnitView>();
   buildings = new Map<SimBuilding, BuildingView>();
-  private dying: DyingView[] = [];
-  private dyingPool: DyingView[] = [];
+  private inkDeaths: InkDeathView[] = [];
+  private inkPool: InkDeathView[] = [];
   private projPool: ProjView[] = [];
   private partPool: ParticleView[] = [];
+  /** 密度感知：局部邻居数（uid → 0..6），节流刷新 */
+  private crowdOf = new Map<number, number>();
+  private densityTick = 0;
 
   constructor(scene: Phaser.Scene, atlas: AtlasFull, unitLayer: Phaser.GameObjects.Container, fxLayer: Phaser.GameObjects.Container) {
     this.scene = scene;
@@ -106,96 +106,77 @@ export class ViewPools {
     this.fxLayer = fxLayer;
   }
 
-  /** 精灵库就绪后注入（异步加载，失败则永久回退） */
-  attachSpriteLib(lib: SpriteLib) {
-    this.lib = lib;
-    // 既有视图在下一帧同步时逐个升级为精灵模式
-  }
-
-  private tintOf(hex: string): number {
-    return Phaser.Display.Color.HexStringToColor(hex).color;
-  }
-
-  /** 阵营色 → 预烘焙圆底帧（双渲染器一致，不依赖 tint） */
-  private baseFrameOf(fid: string, battle?: Battle): string {
-    const hex = fid === 'player' ? '#ffd700'
-      : battle ? battle.factionColor(fid)
-        : fid === 'nature' ? '#5cb85c' : fid === 'abyss' ? '#4a90d9' : fid === 'magma' ? '#e85d3a' : fid === 'void' ? '#8b4dc4' : '#c0392b';
-    return this.atlas.baseFrameOf(paletteIndex(hex));
-  }
-
   private gringFrameOf(fid: string, battle: Battle): string {
-    const hex = fid === 'player' ? '#ffd700' : battle.factionColor(fid);
-    return this.atlas.gringFrameOf(paletteIndex(hex));
+    return this.atlas.gringFrameOf(paletteIndex(fid === 'player' ? '#ffd700' : battle.factionColor(fid)));
   }
-
+  private bannerFrameOf(fid: string, battle: Battle): string {
+    return this.atlas.bannerFrameOf(paletteIndex(fid === 'player' ? '#ffd700' : battle.factionColor(fid)));
+  }
   private arrowFrameOf(fid: string, battle: Battle): string {
     return this.atlas.arrowFrameOf(paletteIndex(fid === 'player' ? '#ffd700' : battle.factionColor(fid)));
+  }
+  private tokenFrameOf(fid: string, battle: Battle): string {
+    return this.atlas.baseFrameOf(paletteIndex(fid === 'player' ? '#ffd700' : battle.factionColor(fid)));
   }
 
   private makeUnitView(u: SimUnit): UnitView {
     const scene = this.scene;
     const atlas = this.atlas;
     const root = scene.add.container(0, 0);
-    const scale = 0.6 + u.size / 24;
-    const shadow = scene.add.image(0, 3 * scale, atlas.key, atlas.frames['unit:shadow']!).setScale(scale * 1.05).setAlpha(0.85);
-    const glyph = scene.add.image(0, 0, atlas.key, atlas.baseFrameOf(0)).setScale(scale);
-    const letter = scene.add.image(0, 0, atlas.key, atlas.letterFrame(u.def.letter)).setScale(scale);
-    const flash = scene.add.image(0, 0, atlas.key, atlas.frames['unit:flash']!).setScale(scale).setAlpha(0);
-    const dispH = 34 + u.def.size * 2.2;
-    const barY = -(22 * scale + (this.lib?.has(u.type) ? dispH * 0.55 : 0));
+    const scale = 0.5 + u.size / 34; // 令牌整体缩放（兵种体积感；留足阵列间隙）
+    const shadow = scene.add.image(0, 4, atlas.key, atlas.frames['unit:shadow']!).setScale(scale * 1.05).setAlpha(0.8);
+    const gring = scene.add.image(0, 3, atlas.key, atlas.frames['dot']!).setVisible(false); // 帧在 sync 中按阵营刷新
+    const token = scene.add.image(0, 0, atlas.key, atlas.frames['base:0']!).setScale(scale);
+    const glyph = scene.add.image(0, 1.5 * scale, atlas.key, atlas.letterFrame(UNIT_GLYPHS[u.type] ?? '兵')).setScale(scale * 0.92);
+    const tick = scene.add.image(0, 0, atlas.key, atlas.frames['tick:facing']!).setScale(scale);
+    const flash = scene.add.image(0, -4 * scale, atlas.key, atlas.frames['unit:flash']!).setScale(scale * 0.8).setAlpha(0);
+    const dispH = 19 * scale;
+    const barY = -dispH - 11;
     const hpBg = scene.add.image(0, barY, atlas.key, atlas.frames['bar:bg']!).setScale(scale * 0.85, scale * 0.85);
     const hpFg = scene.add.image(0, barY, atlas.key, atlas.frames['bar:hp']!).setScale(1, 1);
-    const stFg = scene.add.image(0, barY + 3, atlas.key, atlas.frames['bar:st']!).setScale(1, 1);
+    const stFg = scene.add.image(0, barY + 3.5, atlas.key, atlas.frames['bar:st']!).setScale(1, 1);
     const evoG = scene.add.graphics();
-    const eliteRing = scene.add.image(0, 0, atlas.key, atlas.frames['ring:elite']!).setScale(scale * 1.05).setAlpha(0.95);
-    const auraRing = scene.add.image(0, 0, atlas.key, atlas.frames['ring:aura']!).setScale(scale * 1.1).setAlpha(0.35);
+    const eliteRing = scene.add.image(0, 0, atlas.key, atlas.frames['ring:elite']!).setScale(scale * 1.0).setAlpha(0.95);
+    const auraRing = scene.add.image(0, 0, atlas.key, atlas.frames['ring:aura']!).setScale(scale * 1.08).setAlpha(0.35);
     const status: Phaser.GameObjects.Image[] = [];
     const stars: Phaser.GameObjects.Image[] = [];
-    let spr: Phaser.GameObjects.Image | null = null;
-    let gring: Phaser.GameObjects.Image | null = null;
-    if (this.lib?.has(u.type)) {
-      spr = scene.add.image(0, 0, '', undefined);
-      gring = scene.add.image(0, 1, atlas.key, atlas.gringFrameOf(0)).setVisible(true);
-    }
-    root.add([shadow, auraRing, eliteRing, ...(gring ? [gring] : []), glyph, flash, ...(spr ? [spr] : []), letter, evoG, hpBg, hpFg, stFg, ...status, ...stars]);
+    root.add([shadow, gring, eliteRing, auraRing, token, glyph, tick, flash, evoG, hpBg, hpFg, stFg, ...status, ...stars]);
     this.unitLayer.add(root);
-    if (spr) { glyph.setVisible(false); letter.setVisible(false); }
-    return { root, shadow, glyph, letter, spr, gring, flash, hpBg, hpFg, stFg, evoG, status, eliteRing, auraRing, stars, uid: u.uid, anim: 'idle', animIdx: 0, animAcc: 0, attackT: 0, prevAtk: 0, faceLeft: false, curFrame: '', dispH };
-  }
-
-  /** 帧步进：切换纹理 + 原点（锚点=脚底中心，per-frame 修正） */
-  private stepFrame(view: UnitView, type: string, anim: AnimName, idx: number, effScale: number) {
-    const lib = this.lib!;
-    const def = lib.animOf(type, anim);
-    if (!def || def.f.length === 0) return;
-    const f = def.f[idx % def.f.length]!;
-    const name = `dw:${type}:${anim}:${idx % def.f.length}`;
-    if (view.curFrame !== name) {
-      view.curFrame = name;
-      view.spr!.setTexture(lib.pageKey(f.p), name);
-      view.spr!.setOrigin(Math.min(1.2, Math.max(-0.2, -f.dx / f.w)), Math.min(1.2, Math.max(-0.2, -f.dy / f.h)));
-    }
-    view.spr!.setScale(effScale);
-    view.spr!.setFlipX(view.faceLeft);
+    return {
+      root, shadow, gring, token, glyph, tick, flash, banner: null, hpBg, hpFg, stFg, evoG, status, eliteRing, auraRing, stars,
+      uid: u.uid, dispH, tickAng: u.facing, bannerT: 0,
+    };
   }
 
   syncBattle(b: Battle, opts: { showBars: boolean; eliteMark: boolean; dt?: number; speed?: number }, alpha = 1) {
     const t = alpha <= 0 ? 0 : alpha >= 1 ? 1 : alpha;
     const dt = opts.dt ?? 1 / 60;
-    const simSpeed = opts.speed ?? 1;
+    // —— 密度感知（节流）：每 8 帧统计一次局部邻居数，堆叠区令牌微缩透气 ——
+    this.densityTick++;
+    if (this.densityTick >= 8) {
+      this.densityTick = 0;
+      const scratch = b.borrowScratchUnits();
+      for (const u of b.units) {
+        scratch.length = 0;
+        b.spatial.collectUnits(u.x, u.y, 30, scratch);
+        let n = 0;
+        for (const o of scratch) if (o !== u && o.hp > 0) n++;
+        this.crowdOf.set(u.uid, Math.min(6, n));
+      }
+      scratch.length = 0;
+    }
     // 增
     for (const u of b.units) {
       if (!this.units.has(u.uid)) this.units.set(u.uid, this.makeUnitView(u));
     }
-    // 删（死亡视图交给 kill 事件 → 死亡动画池）
+    // 删（死亡视图交给 kill 事件 → 墨溅池）
     for (const [uid, view] of this.units) {
       if (!b.units.some((x) => x.uid === uid)) {
         view.root.destroy();
         this.units.delete(uid);
       }
     }
-    // 同步（插值定位：丝滑行动）
+    // 同步
     for (const u of b.units) {
       const view = this.units.get(u.uid)!;
       let rx = u.x, ry = u.y;
@@ -205,104 +186,63 @@ export class ViewPools {
       }
       view.root.setPosition(rx, ry);
       view.root.setDepth(ry);
-      const scale = 0.6 + u.size / 24;
-      const sd = this.lib?.units[u.type];
-      if (sd) {
-        // ———— 精灵模式 ————
-        if (!view.spr) {
-          // 库延迟就绪后的热升级
-          view.spr = this.scene.add.image(0, 0, '', undefined);
-          view.gring = this.scene.add.image(0, 1, this.atlas.key, this.gringFrameOf(u.factionId, b));
-          view.root.add(view.gring);
-          view.root.add(view.spr);
-          view.glyph.setVisible(false);
-          view.letter.setVisible(false);
+      // 密度感知缩放：局部 4+ 邻居时微缩（最低 0.82），堆叠区透气不糊片
+      const crowd = this.crowdOf.get(u.uid) ?? 0;
+      const crowdScale = crowd >= 2 ? Math.max(0.82, 1 - (crowd - 1) * 0.045) : 1;
+      const scale = (0.5 + u.size / 34) * crowdScale;
+      // 阵营令牌 + 兵符 + 地面环（体积变化：暗物质成长等按 size 调整）
+      const effScale = u.size !== u.def.size ? scale * (0.5 + u.size / 34) / (0.5 + u.def.size / 34) : scale;
+      view.token.setScale(effScale).setFrame(this.tokenFrameOf(u.factionId, b));
+      view.glyph.setScale(effScale * 0.92).setPosition(0, 1.5 * effScale);
+      view.gring.setFrame(this.gringFrameOf(u.factionId, b)).setPosition(0, 3).setVisible(true);
+      // 朝向墨签：角度平滑（最短弧插值）
+      view.tickAng = lerpAngle(view.tickAng, u.facing, Math.min(1, dt * 14));
+      const tr = 16.5 * effScale;
+      view.tick.setPosition(Math.cos(view.tickAng) * tr, Math.sin(view.tickAng) * tr + 1);
+      view.tick.setRotation(view.tickAng);
+      view.tick.setScale(effScale);
+      // 军旗（统帅常驻 / 部曲首领战时竖旗）：轻摇；失位即收旗
+      const squad = b.squads.squadOf(u);
+      const isLeader = !!squad && squad.leader === u;
+      const wantBanner = u.type === 'commander' || isLeader;
+      if (wantBanner) {
+        if (!view.banner) {
+          view.banner = this.scene.add.image(11 * effScale, -26 * effScale, this.atlas.key, this.bannerFrameOf(u.factionId, b));
+          view.root.add(view.banner);
+          view.bannerT = 0;
+        } else {
+          view.banner.setFrame(this.bannerFrameOf(u.factionId, b));
         }
-        view.gring?.setFrame(this.gringFrameOf(u.factionId, b));
-        // 攻击触发（attackTimer 0→8）
-        if (u.attackTimer > 0 && view.prevAtk === 0) {
-          const ad = sd.anims.attack;
-          view.attackT = ad ? ad.f.length / ad.fps : 0.35;
-          view.anim = 'attack';
-          view.animIdx = 0;
-          view.animAcc = 0;
-        }
-        view.prevAtk = u.attackTimer;
-        if (view.attackT > 0) view.attackT -= dt * Math.max(0.4, simSpeed);
-        // 移动判定（本 tick 位移）
-        const moving = Math.abs(u.x - u.px) + Math.abs(u.y - u.py) > 0.04 || Math.hypot(u.vx, u.vy) > 0.05;
-        // 动画选择（缺帧时逐级回退：重力井等固定体无 run/attack 帧）
-        const has = (a: AnimName) => (sd.anims[a]?.f.length ?? 0) > 0;
-        let want: AnimName;
-        if (view.attackT > 0 && has('attack')) want = 'attack';
-        else if (moving && has('run')) want = 'run';
-        else if (has('idle')) want = 'idle';
-        else if (has('run')) want = 'run';
-        else want = 'attack';
-        if (want !== view.anim && view.anim !== 'attack') {
-          view.anim = want;
-          view.animIdx = 0;
-          view.animAcc = 0;
-        }
-        if (view.anim === 'attack' && view.attackT <= 0) {
-          view.anim = moving && has('run') ? 'run' : 'idle';
-          view.animIdx = 0;
-          view.animAcc = 0;
-        }
-        // 朝向（带迟滞，防近战抖动）
-        const fx = Math.cos(u.facing);
-        if (fx < -0.12) view.faceLeft = true;
-        else if (fx > 0.12) view.faceLeft = false;
-        // 体积变化（暗物质成长等）
-        const effScale = u.size !== u.def.size
-          ? sd.sc * ((34 + u.size * 2.2) / (34 + u.def.size * 2.2))
-          : sd.sc;
-        // 帧步进
-        const def = sd.anims[view.anim];
-        if (def && def.f.length > 0) {
-          const fps = view.anim === 'run' ? Math.min(18, 8 + u.def.speed * 1.5) : def.fps;
-          view.animAcc += dt * Math.max(0.4, simSpeed);
-          const step = 1 / fps;
-          while (view.animAcc >= step) {
-            view.animAcc -= step;
-            if (view.anim === 'attack' && view.animIdx >= def.f.length - 1) break; // 收招定格
-            view.animIdx++;
-          }
-          this.stepFrame(view, u.type, view.anim, view.animIdx, effScale);
-        }
-        // 透明度：潜行/钻地
-        let visA = 1;
-        if (u.def.stealth && u.stealthTimer > 0) visA = 0.45;
-        if (u.burrowedTicks > 0) visA = 0.35;
-        view.spr.setAlpha(visA);
-        view.shadow.setAlpha(0.85 * visA);
-        view.gring?.setAlpha(visA);
-        // 攻击白闪（叠加在精灵中上部）
-        if (u.attackTimer > 0) {
-          view.flash.setAlpha(Math.min(0.34, u.attackTimer / 8 * 0.34));
-          view.flash.setPosition(0, -view.dispH * 0.42);
-          view.flash.setScale(scale * (0.8 + (8 - u.attackTimer) * 0.014));
-        } else view.flash.setAlpha(0);
-        // 血条随精灵头顶
-        const barY = -view.dispH - 12;
-        view.hpBg.setPosition(0, barY);
-        view.hpFg.setPosition(view.hpBg.x, view.hpBg.y);
-        view.stFg.setPosition(view.hpBg.x, view.hpBg.y + 3.5);
-      } else {
-        // ———— 回退模式（彩圆白字）————
-        view.glyph.setFrame(this.baseFrameOf(u.factionId, b));
-        let visA = 1;
-        if (u.def.stealth && u.stealthTimer > 0) visA = 0.45;
-        if (u.burrowedTicks > 0) visA = 0.35;
-        view.glyph.setAlpha(visA);
-        view.letter.setAlpha(visA);
-        view.shadow.setAlpha(0.85 * visA);
-        if (u.attackTimer > 0) {
-          view.flash.setAlpha(Math.min(0.42, u.attackTimer / 8 * 0.42));
-          view.flash.setScale(scale * (1 + (8 - u.attackTimer) * 0.012));
-        } else view.flash.setAlpha(0);
+        view.banner.setScale(u.type === 'commander' ? 0.85 : 0.7);
+        view.bannerT += dt;
+        view.banner.setPosition(11 * effScale, -26 * effScale + Math.sin(view.bannerT * 2.2) * 1.6);
+      } else if (view.banner) {
+        view.banner.destroy();
+        view.banner = null;
       }
-      // 血条（两模式共用）
+      // 透明度：潜行/钻地
+      let visA = 1;
+      if (u.def.stealth && u.stealthTimer > 0) visA = 0.45;
+      if (u.burrowedTicks > 0) visA = 0.35;
+      view.token.setAlpha(visA);
+      // 密堆区兵符淡出：只留令牌形状+阵营色，避免字标重叠成糊
+      const glyphA = crowd >= 4 ? 0.3 : crowd >= 3 ? 0.55 : 1;
+      view.glyph.setAlpha(visA * glyphA);
+      view.tick.setAlpha(visA * 0.9);
+      view.shadow.setAlpha(0.8 * visA);
+      view.gring.setAlpha(visA);
+      view.banner?.setAlpha(visA);
+      // 攻击白闪
+      if (u.attackTimer > 0) {
+        view.flash.setAlpha(Math.min(0.4, (u.attackTimer / 8) * 0.4));
+        view.flash.setPosition(0, -4 * effScale);
+        view.flash.setScale(effScale * (0.85 + (8 - u.attackTimer) * 0.012));
+      } else view.flash.setAlpha(0);
+      // 血条
+      const barY = -view.dispH - 11;
+      view.hpBg.setPosition(0, barY);
+      view.hpFg.setPosition(view.hpBg.x, view.hpBg.y);
+      view.stFg.setPosition(view.hpBg.x, view.hpBg.y + 3.5);
       const hpFrac = Math.max(0, u.hp / u.maxHp);
       view.hpBg.setVisible(opts.showBars || hpFrac < 1);
       view.hpFg.setVisible(opts.showBars || hpFrac < 1);
@@ -319,7 +259,7 @@ export class ViewPools {
       view.evoG.clear();
       const evoTotal = EVO_DIRECTIONS.reduce((s, d) => s + (u.evolutions[d] ?? 0), 0);
       if (evoTotal > 0) {
-        const colors = [0xe74c3c, 0x3498db, 0x2ecc71, 0xf39c12, 0x9b59b6, 0xf1c40f];
+        const colors = [0x8a3a32, 0x3a6a8a, 0x3f8f6b, 0xc9862e, 0x70548a, 0xb5893a];
         let x0 = -w / 2;
         for (let i = 0; i < 6; i++) {
           const lv = u.evolutions[EVO_DIRECTIONS[i]!] ?? 0;
@@ -349,7 +289,7 @@ export class ViewPools {
           img.setPosition(-13 + i * 26, view.hpBg.y - 12);
         } else img.setVisible(false);
       });
-      // 等级星（原版形式：Lv2 起显示，至多 4 颗）
+      // 等级星
       const starN = Math.min(4, u.level - 1);
       while (view.stars.length < starN) {
         const pip = this.scene.add.image(0, 0, this.atlas.key, this.atlas.frames['pip:star']!).setScale(0.38);
@@ -370,23 +310,16 @@ export class ViewPools {
         const scene = this.scene;
         const atlas = this.atlas;
         const root = scene.add.container(0, 0);
-        const scale = 0.72 + bl.size / 30;
-        const glyph = scene.add.image(0, 0, atlas.key, atlas.baseFrameOf(0)).setScale(scale);
-        const letter = scene.add.image(0, 0, atlas.key, atlas.letterFrame(bl.type[0]!.toUpperCase())).setScale(scale);
-        const pad = scene.add.graphics();
-        const s = 30 * scale;
-        pad.fillStyle(0x000000, 0.38);
-        pad.fillRoundedRect(-s, -s, s * 2, s * 2, 6);
-        pad.lineStyle(1.6, 0xc8a96e, 0.35);
-        pad.strokeRoundedRect(-s, -s, s * 2, s * 2, 6);
-        pad.lineStyle(1, 0xc8a96e, 0.16);
-        pad.strokeRoundedRect(-s - 4, -s - 4, s * 2 + 8, s * 2 + 8, 8);
-        const hpBg = scene.add.image(0, -34 * scale, atlas.key, atlas.frames['bar:bg']!).setScale(scale * 0.8);
-        const hpFg = scene.add.image(0, -34 * scale, atlas.key, atlas.frames['bar:hp']!).setScale(1, 1);
+        const scale = 0.9 + bl.size / 34;
+        const gring = scene.add.image(0, 2, atlas.key, atlas.frames['dot']!).setScale(scale * 1.5, scale * 0.62);
+        const token = scene.add.image(0, 0, atlas.key, atlas.buildingTokenFrameOf(0)).setScale(scale);
+        const glyph = scene.add.image(0, 1, atlas.key, atlas.letterFrame(BUILDING_GLYPHS[bl.type] ?? '营')).setScale(scale * 0.9);
+        const hpBg = scene.add.image(0, -30 * scale, atlas.key, atlas.frames['bar:bg']!).setScale(scale * 0.8);
+        const hpFg = scene.add.image(0, -30 * scale, atlas.key, atlas.frames['bar:hp']!).setScale(1, 1);
         const levelPips: Phaser.GameObjects.Image[] = [];
-        root.add([pad, glyph, letter, hpBg, hpFg]);
+        root.add([gring, token, glyph, hpBg, hpFg]);
         this.unitLayer.add(root);
-        this.buildings.set(bl, { root, glyph, letter, hpBg, hpFg, levelPips, id: bl });
+        this.buildings.set(bl, { root, gring, token, glyph, hpBg, hpFg, levelPips, id: bl });
       }
     }
     for (const [bl, view] of this.buildings) {
@@ -397,7 +330,9 @@ export class ViewPools {
       }
       view.root.setPosition(bl.x, bl.y);
       view.root.setDepth(bl.y);
-      view.glyph.setFrame(this.baseFrameOf(bl.factionId, b));
+      const pIdx = paletteIndex(bl.factionId === 'player' ? '#ffd700' : b.factionColor(bl.factionId));
+      view.token.setFrame(this.atlas.buildingTokenFrameOf(pIdx));
+      view.gring.setFrame(this.atlas.gringFrameOf(pIdx));
       const frac = Math.max(0, bl.hp / bl.maxHp);
       const w = 50;
       view.hpFg.setScale((frac * w) / 60, 1);
@@ -413,75 +348,57 @@ export class ViewPools {
     }
   }
 
-  /** 死亡动画（kill 事件驱动）—— 无精灵数据时退化为快速淡出 */
-  playDeath(b: Battle, x: number, y: number, type: string, _factionId: string) {
-    const sd = this.lib?.units[type];
-    if (!sd || !sd.anims.death || sd.anims.death.f.length === 0) {
-      this.spawnParticle(x, y, '#ffaa00', 2.4, 18, 4, 6);
-      return;
+  /** 死亡：墨溅 + 阵营色墨点飞散（kill 事件驱动） */
+  playDeath(b: Battle, x: number, y: number, type: string, factionId: string) {
+    // 墨点飞散（阵营色）
+    const color = factionId === 'player' ? '#ffd700' : b.factionColor(factionId);
+    this.spawnParticle(x, y, color, 2.6, 20, 4, 7);
+    this.spawnParticle(x, y, '#2a241e', 2.2, 26, 5, 5);
+    // 朵状墨溅
+    if (this.inkDeaths.length >= INK_CAP) {
+      const oldest = this.inkDeaths.shift()!;
+      this.retireInk(oldest);
     }
-    if (this.dying.length >= DYING_CAP) {
-      const oldest = this.dying.shift()!;
-      this.retireDying(oldest);
-    }
-    let dv = this.dyingPool.pop();
+    let dv = this.inkPool.pop();
     if (!dv) {
       const root = this.scene.add.container(0, 0);
-      const spr = this.scene.add.image(0, 0, '', undefined);
-      const shadow = this.scene.add.image(0, 3, this.atlas.key, this.atlas.frames['unit:shadow']!).setAlpha(0.6);
-      root.add([shadow, spr]);
+      const img = this.scene.add.image(0, 0, this.atlas.key, this.atlas.frames['fx:inkdeath']!);
+      const glyph = this.scene.add.image(0, -2, this.atlas.key, this.atlas.letterFrame('殁')).setScale(0.5).setAlpha(0.85);
+      root.add([img, glyph]);
       this.unitLayer.add(root);
-      dv = { root, spr, shadow, type: '', frames: [], idx: 0, acc: 0, fps: 9, sc: 1, faceLeft: false, phase: 'anim', fadeT: 0 };
+      dv = { root, img, glyph, t: 0, dur: 0.5, sc: 1 };
     }
-    dv.type = type;
-    dv.frames = sd.anims.death.f;
-    dv.fps = sd.anims.death.fps;
-    dv.sc = sd.sc;
-    dv.idx = 0;
-    dv.acc = 0;
-    dv.phase = 'anim';
-    dv.fadeT = 0;
-    dv.faceLeft = Math.cos(Math.PI * (x / b.WORLD_W)) < 0;
+    const sizeScale = 0.7 + (UNIT_GLYPHS[type] ? 0.35 : 0.2);
+    dv.t = 0;
+    dv.dur = 0.5;
+    dv.sc = sizeScale;
     dv.root.setPosition(x, y);
-    dv.root.setDepth(y);
+    dv.root.setDepth(y + 2);
     dv.root.setAlpha(1);
+    dv.root.setScale(0.4);
     dv.root.setVisible(true);
-    this.dying.push(dv);
+    this.inkDeaths.push(dv);
   }
 
-  private retireDying(dv: DyingView) {
+  private retireInk(dv: InkDeathView) {
     dv.root.setVisible(false);
-    this.dyingPool.push(dv);
+    this.inkPool.push(dv);
   }
 
-  private stepDying(dt: number) {
-    const lib = this.lib;
-    if (!lib) return;
-    for (let i = this.dying.length - 1; i >= 0; i--) {
-      const dv = this.dying[i]!;
-      if (dv.phase === 'anim') {
-        dv.acc += dt;
-        const step = 1 / dv.fps;
-        while (dv.acc >= step && dv.idx < dv.frames.length - 1) {
-          dv.acc -= step;
-          dv.idx++;
-        }
-        const f = dv.frames[Math.min(dv.idx, dv.frames.length - 1)]!;
-        dv.spr.setTexture(lib.pageKey(f.p), `dw:${dv.type}:death:${dv.idx}`);
-        dv.spr.setOrigin(Math.min(1.2, Math.max(-0.2, -f.dx / f.w)), Math.min(1.2, Math.max(-0.2, -f.dy / f.h)));
-        dv.spr.setScale(dv.sc);
-        dv.spr.setFlipX(dv.faceLeft);
-        if (dv.idx >= dv.frames.length - 1 && dv.acc > step * 2) {
-          dv.phase = 'fade';
-        }
-      } else {
-        dv.fadeT += dt;
-        dv.root.setAlpha(Math.max(0, 1 - dv.fadeT / 0.3));
-        if (dv.fadeT >= 0.3) {
-          this.retireDying(dv);
-          this.dying.splice(i, 1);
-        }
+  private stepInk(dt: number) {
+    for (let i = this.inkDeaths.length - 1; i >= 0; i--) {
+      const dv = this.inkDeaths[i]!;
+      dv.t += dt;
+      const p = dv.t / dv.dur;
+      if (p >= 1) {
+        this.retireInk(dv);
+        this.inkDeaths.splice(i, 1);
+        continue;
       }
+      // 弹出（0→0.25 过冲）→ 定格 → 淡出
+      const pop = p < 0.25 ? 0.4 + (p / 0.25) * 0.75 : 1.15 - (p - 0.25) * 0.2;
+      dv.root.setScale(pop * dv.sc);
+      dv.root.setAlpha(p < 0.6 ? 1 : 1 - (p - 0.6) / 0.4);
     }
   }
 
@@ -514,8 +431,8 @@ export class ViewPools {
   }
 
   private newProj(): ProjView {
-    const sprite = this.scene.add.image(0, 0, this.atlas.key, this.atlas.frames['proj:arrow']!).setScale(0.8);
-    const shadow = this.scene.add.image(0, 0, this.atlas.key, this.atlas.frames['dot']!).setScale(0.22, 0.12).setAlpha(0.25).setVisible(false);
+    const sprite = this.scene.add.image(0, 0, this.atlas.key, this.atlas.frames['proj:arrow']!).setScale(0.85);
+    const shadow = this.scene.add.image(0, 0, this.atlas.key, this.atlas.frames['dot']!).setScale(0.22, 0.12).setAlpha(0.22).setVisible(false);
     this.fxLayer.add(sprite);
     this.fxLayer.add(shadow);
     const v = { sprite, shadow, active: true };
@@ -538,7 +455,8 @@ export class ViewPools {
       v.vy = Math.sin(a) * speed - 0.25;
       v.sprite.setPosition(x, y);
       v.sprite.setDepth(y + 500);
-      v.sprite.setTint(Phaser.Display.Color.HexStringToColor(color).color);
+      // 色相量化帧（Canvas 渲染器无 tint，用预烘焙彩色圆点）
+      v.sprite.setFrame(this.atlas.dotFrameOf(color));
       v.sprite.setScale((size / 8) * (0.6 + Math.random() * 0.5));
       v.sprite.setAlpha(1);
       v.sprite.setVisible(true);
@@ -562,9 +480,9 @@ export class ViewPools {
     }
   }
 
-  /** 每渲染帧调用（死亡动画步进） */
+  /** 每渲染帧调用（墨溅步进） */
   tick(dt: number) {
-    if (this.dying.length > 0) this.stepDying(dt);
+    if (this.inkDeaths.length > 0) this.stepInk(dt);
   }
 
   clearAll() {
@@ -572,8 +490,8 @@ export class ViewPools {
     this.units.clear();
     for (const v of this.buildings.values()) v.root.destroy();
     this.buildings.clear();
-    for (const dv of this.dying) this.retireDying(dv);
-    this.dying.length = 0;
+    for (const dv of this.inkDeaths) this.retireInk(dv);
+    this.inkDeaths.length = 0;
     for (const v of this.projPool) { v.sprite.setVisible(false); v.shadow.setVisible(false); }
     for (const v of this.partPool) { v.active = false; v.sprite.setVisible(false); }
   }

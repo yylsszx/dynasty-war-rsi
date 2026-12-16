@@ -75,8 +75,8 @@ export function initHud(app: App) {
 }
 
 /** 屏幕路由 */
-export function showScreen(name: 'menu' | 'battle' | 'training' | 'codex' | 'settings' | 'editor') {
-  for (const s of ['menu', 'battle', 'training', 'codex', 'settings', 'editor']) {
+export function showScreen(name: 'menu' | 'battle' | 'training' | 'codex' | 'settings' | 'editor' | 'campaign') {
+  for (const s of ['menu', 'battle', 'training', 'codex', 'settings', 'editor', 'campaign']) {
     const el = document.getElementById(`screen-${s}`)!;
     el.classList.toggle('hidden', s !== name);
   }

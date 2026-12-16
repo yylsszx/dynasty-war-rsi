@@ -3,9 +3,8 @@ import { Battle } from '@/sim/battle';
 import { EventSink } from '@/sim/events';
 import { BriefingTracker } from '@/sim/briefing';
 import { CamState } from '@/game/camstate';
-import { UNIT_TYPES } from '@/data/units';
-import { readFileSync, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { UNIT_TYPES, UNIT_GLYPHS } from '@/data/units';
+import { BUILDING_GLYPHS, BUILDING_IDS } from '@/data/buildings';
 import { INITIAL_FACTIONS } from '@/data/factions';
 
 describe('战争简报 BriefingTracker', () => {
@@ -122,32 +121,19 @@ describe('触控相机数学 CamState', () => {
   });
 });
 
-describe('Open Duelyst 精灵清单完整性', () => {
-  const manifestPath = resolve(__dirname, '../public/assets/duelyst.json');
-
-  it('清单存在且覆盖全部兵种', () => {
-    expect(existsSync(manifestPath)).toBe(true);
-    const m = JSON.parse(readFileSync(manifestPath, 'utf-8'));
-    expect(m.pages.length).toBeGreaterThan(0);
-    for (const page of m.pages as string[]) {
-      expect(existsSync(resolve(__dirname, '../public/assets', page))).toBe(true);
+describe('水墨令牌·汉字兵符覆盖', () => {
+  it('全部兵种有唯一单字兵符，建筑兵符齐全', () => {
+    const seen = new Map<string, string>();
+    for (const [type, def] of Object.entries(UNIT_TYPES)) {
+      const g = UNIT_GLYPHS[type];
+      expect(g, `兵种 ${type}（${def.name}）缺汉字兵符`).toBeDefined();
+      expect([...g!].length, `${type} 兵符须为单字`).toBe(1);
+      const prev = seen.get(g!);
+      expect(prev, `兵符「${g}」重复：${prev} 与 ${type}`).toBeUndefined();
+      seen.set(g!, type);
     }
-    const types = Object.keys(UNIT_TYPES);
-    for (const t of types) {
-      const u = m.units[t];
-      expect(u, `兵种 ${t} 缺精灵`).toBeDefined();
-      expect(u.anims.idle.f.length, `${t} 缺 idle`).toBeGreaterThan(0);
-      expect(u.anims.death.f.length, `${t} 缺 death`).toBeGreaterThan(0);
-      // run/attack 允许缺失（固定体如重力井），但缺失时渲染层回退 idle —— 由渲染层逻辑保证
-      const an = u.anims as Record<string, { f: unknown[] }>;
-      for (const name of Object.keys(an)) {
-        for (const f of an[name]!.f as Record<string, number>[]) {
-          expect(f.p).toBeGreaterThanOrEqual(0);
-          expect(f.p).toBeLessThan(m.pages.length);
-          expect(f.w).toBeGreaterThan(0);
-          expect(f.h).toBeGreaterThan(0);
-        }
-      }
+    for (const bt of BUILDING_IDS) {
+      expect(BUILDING_GLYPHS[bt], `建筑 ${bt} 缺兵符`).toBeDefined();
     }
   });
 });

@@ -1,46 +1,8 @@
 import { UNIT_CATEGORIES } from '@/data/categories';
-import { UNIT_TYPES } from '@/data/units';
+import { UNIT_TYPES, UNIT_GLYPHS } from '@/data/units';
 import { showScreen } from '@/ui/hud';
 
-/** 精灵预览加载器（与游戏场景无关，直接从图集页裁剪 idle 帧） */
-interface PreviewData {
-  imgs: HTMLImageElement[];
-  units: Record<string, { p: number; x: number; y: number; w: number; h: number; sc: number }[]>;
-}
-const spritePreview = (() => {
-  let cache: PreviewData | null = null;
-  let loading: Promise<PreviewData | null> | null = null;
-  const load = (): Promise<PreviewData | null> => {
-    if (cache) return Promise.resolve(cache);
-    if (loading) return loading;
-    loading = (async (): Promise<PreviewData | null> => {
-      try {
-        const res = await fetch('assets/duelyst.json', { cache: 'force-cache' });
-        if (!res.ok) throw new Error('manifest');
-        const m = await res.json();
-        const imgs = await Promise.all((m.pages as string[]).map((p) => new Promise<HTMLImageElement>((ok, err) => {
-          const img = new Image();
-          img.onload = () => ok(img);
-          img.onerror = err;
-          img.src = `assets/${p}`;
-        })));
-        const units: Record<string, { p: number; x: number; y: number; w: number; h: number; sc: number }[]> = {};
-        for (const [type, def] of Object.entries(m.units as Record<string, { sc: number; anims: Record<string, { f: { p: number; x: number; y: number; w: number; h: number }[] }> }>)) {
-          units[type] = (def.anims.idle?.f ?? []).map((f) => ({ ...f, sc: def.sc }));
-        }
-        cache = { imgs, units };
-        return cache;
-      } catch {
-        cache = null;
-        return null;
-      }
-    })();
-    return loading;
-  };
-  return { load };
-})();
-
-/** 兵法图鉴 */
+/** 兵法图鉴 —— v2.0 水墨令牌风：汉字兵符 CSS 令牌预览（零外部资产） */
 export function initCodex() {
   const tabs = document.getElementById('codex-tabs')!;
   const list = document.getElementById('codex-list')!;
@@ -115,7 +77,7 @@ export function initCodex() {
       const tags = abilityTags(type).map((t) => `<span>${t}</span>`).join('');
       card.innerHTML = `
         <div class="cx-head">
-          <div class="cx-glyph sprite-slot" data-type="${type}">${d.letter}</div>
+          <div class="cx-glyph cx-token">${UNIT_GLYPHS[type] ?? d.name[0]}</div>
           <div>
             <div class="cx-name">${d.name}</div>
             <div class="cx-cat">${UNIT_CATEGORIES[cur]!.name} · 兵阶 ${d.techReq}</div>
@@ -133,32 +95,6 @@ export function initCodex() {
         ${tags ? `<div class="cx-tags">${tags}</div>` : ''}`;
       list.appendChild(card);
     }
-    fillSpritePreviews(list);
-  }
-
-  /** 用图集 idle 帧替换字母占位（加载失败保持字纹） */
-  function fillSpritePreviews(root: HTMLElement) {
-    spritePreview.load().then((data) => {
-      if (!data) return;
-      root.querySelectorAll<HTMLElement>('.sprite-slot').forEach((slot) => {
-        const type = slot.dataset.type!;
-        const frames = data.units[type];
-        if (!frames || frames.length === 0) return;
-        const f = frames[Math.floor(frames.length / 2)]!;
-        const cv = document.createElement('canvas');
-        const W = 56, H = 56;
-        cv.width = W * 2; cv.height = H * 2;
-        cv.style.width = `${W}px`;
-        cv.style.height = `${H}px`;
-        const ctx = cv.getContext('2d')!;
-        ctx.imageSmoothingEnabled = false;
-        const s = Math.min((W * 2 * 0.92) / f.w, (H * 2 * 0.92) / f.h);
-        const dw = f.w * s, dh = f.h * s;
-        ctx.drawImage(data.imgs[f.p]!, f.x, f.y, f.w, f.h, (W * 2 - dw) / 2, H * 2 - dh, dw, dh);
-        slot.innerHTML = '';
-        slot.appendChild(cv);
-      });
-    });
   }
 
   document.getElementById('codex-back')!.addEventListener('click', () => showScreen('menu'));

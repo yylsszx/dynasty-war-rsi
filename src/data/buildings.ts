@@ -42,3 +42,8 @@ export const BUILDING_IDS = Object.keys(BUILDING_TYPES) as BuildingType[];
 export const BUILDING_NAMES: Record<BuildingType, string> = {
   tower: '防御塔', barracks: '兵营', fortress: '堡垒', catapult: '投石车', hospital: '医帐',
 };
+
+/** 汉字兵符（v2.0 水墨舆图风） */
+export const BUILDING_GLYPHS: Record<BuildingType, string> = {
+  tower: '塔', barracks: '营', fortress: '垒', catapult: '砲', hospital: '帐',
+};

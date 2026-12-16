@@ -99,6 +99,46 @@ export function actEvolution(
 }
 
 // ————————————————— 宏观决策 —————————————————
+/** 幕僚引导微决策：候选集（幕僚合法动作）内做温度 softmax。
+ *  返回的 mask 供 PPO 记录（行为策略 = 候选集掩码分布，同种子可复现）。 */
+export function actMicroGuided(
+  bundle: PolicyBundle,
+  b: Battle,
+  u: SimUnit,
+  candidates: number[],
+  temperature: number,
+  stochastic: boolean,
+  sampleRng: Rng,
+): { action: number; logp: number; value: number; probs: Float32Array; obsNorm: Float32Array; mask: Uint8Array } | null {
+  // 候选与动作原生掩码求交（去重、越界剔除）
+  bundle.mask16.fill(0);
+  let any = false;
+  for (const a of candidates) {
+    if (a < 0 || a > 11) continue;
+    if (!MICRO_ACTIONS[a]!.mask(u)) continue;
+    if (bundle.mask16[a] === 1) continue;
+    bundle.mask16[a] = 1;
+    any = true;
+  }
+  if (!any) return null;
+  buildMicroObs(b, u, bundle.obsRaw);
+  bundle.norm.transformInto(bundle.obsRaw, bundle.obsNorm);
+  bundle.net.forwardSingle(bundle.obsNorm, bundle.scratch);
+  const pOff = bundle.net.headOffset[0]!;
+  const vOff = bundle.net.headOffset[1]!;
+  maskedSoftmaxInto(bundle.scratch.head, pOff, 12, bundle.mask16, 0, bundle.probs, 0, temperature);
+  const action = stochastic
+    ? catSample(bundle.probs, 0, 12, sampleRng)
+    : catArgmaxMasked(bundle.scratch.head, pOff, 12, bundle.mask16, 0);
+  const logp = catLogProb(bundle.probs, 0, action);
+  return {
+    action, logp,
+    value: bundle.scratch.head[vOff]!,
+    probs: bundle.probs.subarray(0, 12),
+    obsNorm: bundle.obsNorm,
+    mask: new Uint8Array(bundle.mask16),
+  };
+}
 
 export interface MacroActResult {
   stance: number; rally: number; repro: number; tech: number;
@@ -156,6 +196,76 @@ export function actMacro(
 }
 
 // ————————————————— Brain —————————————————
+
+/** 幕僚引导宏观决策：各动作头在幕僚候选集内温度 softmax。
+ *  guide：stances/rallies/techs 为候选索引数组（repro 始终用繁衍菜单全集）。 */
+export function actMacroGuided(
+  bundle: PolicyBundle,
+  b: Battle,
+  f: FactionState,
+  menu: string[],
+  guide: { stances: number[]; rallies: number[]; techs: number[] },
+  temperature: number,
+  stochastic: boolean,
+  sampleRng: Rng,
+): MacroActResult & { mask: Uint8Array } | null {
+  const parents: (string | null)[] = [menu[0] ?? null, menu[1] ?? null];
+  buildMacroObs(b, f, menu, bundle.obsRaw, parents);
+  bundle.norm.transformInto(bundle.obsRaw, bundle.obsNorm);
+  bundle.net.forwardSingle(bundle.obsNorm, bundle.scratch);
+  const sOff = bundle.net.headOffset[0]!;
+  const rOff = bundle.net.headOffset[1]!;
+  const pOff = bundle.net.headOffset[2]!;
+  const tOff = bundle.net.headOffset[3]!;
+  const vOff = bundle.net.headOffset[4]!;
+  // 掩码：繁衍菜单 [0..11]；研发候选 [12..18]（0=暂停 + 幕僚选项）
+  bundle.mask16.fill(0);
+  const menuLen = Math.min(12, menu.length);
+  for (let i = 0; i < menuLen; i++) bundle.mask16[i] = 1;
+  const techMask = new Uint8Array(7);
+  for (const t of guide.techs) {
+    if (t < 0 || t > 6) continue;
+    techMask[t] = 1;
+    bundle.mask16[12 + t] = 1;
+  }
+  if (!techMask.some((v) => v === 1)) { techMask[0] = 1; bundle.mask16[12] = 1; }
+  // 战令/集结候选掩码（局部小数组）
+  const stanceMask = new Uint8Array(9);
+  for (const s of guide.stances) if (s >= 0 && s <= 8) stanceMask[s] = 1;
+  if (!stanceMask.some((v) => v === 1)) stanceMask[0] = 1;
+  const rallyMask = new Uint8Array(9);
+  for (const r of guide.rallies) if (r >= 0 && r <= 8) rallyMask[r] = 1;
+  if (!rallyMask.some((v) => v === 1)) rallyMask[4] = 1;
+
+  const bufS = bundle._pS ?? (bundle._pS = new Float32Array(9));
+  const bufR = bundle._pR ?? (bundle._pR = new Float32Array(9));
+  const bufP = bundle._pP ?? (bundle._pP = new Float32Array(12));
+  const bufT = bundle._pT ?? (bundle._pT = new Float32Array(7));
+  maskedSoftmaxInto(bundle.scratch.head, sOff, 9, stanceMask, 0, bufS, 0, temperature);
+  maskedSoftmaxInto(bundle.scratch.head, rOff, 9, rallyMask, 0, bufR, 0, temperature);
+  maskedSoftmaxInto(bundle.scratch.head, pOff, 12, bundle.mask16, 0, bufP, 0, temperature);
+  maskedSoftmaxInto(bundle.scratch.head, tOff, 7, techMask, 0, bufT, 0, temperature);
+  const stance = stochastic ? catSample(bufS, 0, 9, sampleRng) : catArgmaxMasked(bundle.scratch.head, sOff, 9, stanceMask, 0);
+  const rally = stochastic ? catSample(bufR, 0, 9, sampleRng) : catArgmaxMasked(bundle.scratch.head, rOff, 9, rallyMask, 0);
+  const repro = menuLen > 0
+    ? (stochastic ? catSample(bufP, 0, 12, sampleRng) : catArgmaxMasked(bundle.scratch.head, pOff, 12, bundle.mask16, 0))
+    : 0;
+  const tech = stochastic ? catSample(bufT, 0, 7, sampleRng) : catArgmaxMasked(bundle.scratch.head, tOff, 7, techMask, 0);
+  const logp = catLogProb(bufS, 0, stance) + catLogProb(bufR, 0, rally)
+    + (menuLen > 0 ? catLogProb(bufP, 0, repro) : 0) + catLogProb(bufT, 0, tech);
+  // 汇总 24 位掩码（micro 无用段保持 0；macro 段 = 繁衍+研发候选）
+  const mask24 = new Uint8Array(24);
+  mask24.set(bundle.mask16.subarray(0, 12), 0);
+  mask24.set(techMask, 12);
+  return {
+    stance, rally,
+    repro: Math.min(repro, Math.max(0, menuLen - 1)),
+    tech, logp,
+    value: bundle.scratch.head[vOff]!,
+    probsS: bufS, probsR: bufR, probsP: bufP, probsT: bufT,
+    mask: mask24,
+  };
+}
 
 export interface BrainMetrics {
   microUpdates: number;
@@ -331,16 +441,16 @@ export interface RecorderHooks extends AgentHooks {
 }
 
 export class Recorder implements RecorderHooks {
-  private brain: Brain;
-  private prefix: number;
-  private mode: 'train' | 'deploy' | 'deploy-record';
+  protected brain: Brain;
+  protected prefix: number;
+  protected mode: 'train' | 'deploy' | 'deploy-record';
   /** 使用部署网（稳定模式）还是训练网 */
-  private useDeploy: boolean;
-  private stochastic: boolean;
-  private record: boolean;
-  private rng: Rng;
-  private microBundle: PolicyBundle;
-  private macroBundle: PolicyBundle;
+  protected useDeploy: boolean;
+  protected stochastic: boolean;
+  protected record: boolean;
+  protected rng: Rng;
+  protected microBundle: PolicyBundle;
+  protected macroBundle: PolicyBundle;
   currentBattle: Battle | null = null;
 
   constructor(brain: Brain, prefix: number, mode: 'train' | 'deploy' | 'deploy-record') {
@@ -355,6 +465,31 @@ export class Recorder implements RecorderHooks {
     if (!this.useDeploy) this.microBundle.norm = brain.microNorm;
     this.macroBundle = this.useDeploy ? brain.deployMacro : makeBundle(brain.macroNet, MACRO_OBS_DIM, 4);
     if (!this.useDeploy) this.macroBundle.norm = brain.macroNorm;
+  }
+
+  /** 幕僚引导微决策的记录（行为策略 = 候选集掩码分布，logp 与掩码一致 → PPO 严格同策略） */
+  protected recordGuidedMicro(
+    b: Battle, u: SimUnit,
+    res: { action: number; logp: number; value: number; obsNorm: Float32Array; mask: Uint8Array },
+  ) {
+    if (!this.record) return;
+    this.brain.microNorm.updateBatch(res.obsNorm, 1);
+    const key = this.prefix + u.uid;
+    this.brain.microBuf.addReward(key, b.ledger.drainMicro(u.uid));
+    this.brain.microBuf.append(key, res.obsNorm, res.action, res.logp, res.value, 0, res.mask);
+  }
+
+  /** 幕僚引导宏观决策的记录 */
+  protected recordGuidedMacro(
+    b: Battle, f: FactionState,
+    res: { stance: number; rally: number; repro: number; tech: number; logp: number; value: number; mask: Uint8Array },
+  ) {
+    if (!this.record) return;
+    this.brain.macroNorm.updateBatch(this.macroBundle.obsNorm, 1);
+    const key = this.macroKey(f.id);
+    this.brain.macroBuf.addReward(key, b.ledger.drainMacro(f.id));
+    const enc = (res.stance * 9 + res.rally) * 12 * 7 + res.repro * 7 + res.tech;
+    this.brain.macroBuf.append(key, this.macroBundle.obsNorm, enc, res.logp, res.value, 0, res.mask);
   }
 
   micro(b: Battle, u: SimUnit): number | null {

@@ -1,4 +1,5 @@
 import type { BrainFile } from '@/rl/serialize';
+import type { AiMode } from '@/rl/hybrid';
 import { validateCustomMap, type CustomMapData } from '@/data/custommaps';
 
 /** 本地持久化（设置 + 大脑权重 + 自定义地图），导出/导入为 JSON 文件 */
@@ -14,6 +15,8 @@ export interface AppSettings {
   eliteMark: boolean;
   particles: number;
   speed: number;
+  /** AI 模式：hybrid 幕僚混合增强（默认）/ staff 纯幕僚 / network 纯网络 */
+  aiMode: AiMode;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -24,6 +27,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   eliteMark: true,
   particles: 300,
   speed: 1,
+  aiMode: 'hybrid',
 };
 
 export function loadSettings(): AppSettings {

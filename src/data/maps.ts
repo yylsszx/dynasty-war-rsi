@@ -21,8 +21,11 @@ export const MAPS: Record<string, MapDef> = {
       regulars(b).forEach((f) => {
         const base = pos[b.factionIndex(f.id) % pos.length];
         for (let k = 0; k < 28; k++) {
-          const type = ['swordsman', 'archer', 'knight', 'mage', 'pikeman', 'crossbow', 'priest'][k % 7];
-          b.spawnUnit(f.id, type, base.x + b.rng.float(-45, 45), base.y + b.rng.float(-45, 45));
+          const type = ['swordsman', 'archer', 'knight', 'mage', 'pikeman', 'crossbow', 'priest'][k % 7]!;
+          // 黄金角螺旋散布（r 增长 5.4/步 + 种子抖动）：战线舒展，内圈亦留足令牌间隙
+          const a = k * 2.39996323 + b.rng.float(-0.22, 0.22);
+          const r = 26 + k * 5.4 + b.rng.float(-3, 3);
+          b.spawnUnit(f.id, type, base.x + Math.cos(a) * r, base.y + Math.sin(a) * r * 0.82);
         }
       });
     },
@@ -34,10 +37,11 @@ export const MAPS: Record<string, MapDef> = {
       const pos = b.getStartPositions();
       regulars(b).forEach((f) => {
         const base = pos[b.factionIndex(f.id) % pos.length];
-        for (let row = 0; row < 5; row++)
-          for (let col = 0; col < 6; col++) {
-            const type = ['knight', 'swordsman', 'archer', 'mage', 'pikeman', 'assassin'][col % 6];
-            b.spawnUnit(f.id, type, base.x + (col - 3) * 22, base.y + (row - 2) * 28);
+        // 阵列间距 38/44：令牌棋盘化后的可读阵列（不再贴脸堆叠）
+        for (let row = 0; row < 4; row++)
+          for (let col = 0; col < 7; col++) {
+            const type = ['knight', 'swordsman', 'archer', 'mage', 'pikeman', 'assassin', 'crossbow'][col] ?? 'swordsman';
+            b.spawnUnit(f.id, type, base.x + (col - 3) * 38, base.y + (row - 1.5) * 44);
           }
       });
     },
@@ -60,7 +64,7 @@ export const MAPS: Record<string, MapDef> = {
           });
         }
         for (let i = 0; i < 24; i++)
-          b.spawnUnit(center.id, i < 8 ? 'swordsman' : 'mage', cx + b.rng.float(-60, 60), cy + b.rng.float(-60, 60));
+          b.spawnUnit(center.id, i < 8 ? 'swordsman' : 'mage', cx + b.rng.float(-85, 85), cy + b.rng.float(-85, 85));
       }
     },
   },
@@ -80,7 +84,7 @@ export const MAPS: Record<string, MapDef> = {
           b.spawnUnit(
             f.id,
             isAttacker ? ['knight', 'swordsman', 'dragonKnight'][k % 3] : ['swordsman', 'archer', 'priest'][k % 3],
-            xBase + b.rng.float(-40, 40), yBase + b.rng.float(-30, 30),
+            xBase + b.rng.float(-62, 62), yBase + b.rng.float(-46, 46),
           );
       });
     },
@@ -99,7 +103,7 @@ export const MAPS: Record<string, MapDef> = {
       regulars(b).forEach((f) => {
         const base = pos[b.factionIndex(f.id) % pos.length];
         for (let k = 0; k < 26; k++)
-          b.spawnUnit(f.id, ['swordsman', 'archer', 'knight', 'mage', 'beastmaster'][k % 5], base.x + b.rng.float(-50, 50), base.y + b.rng.float(-40, 40));
+          b.spawnUnit(f.id, ['swordsman', 'archer', 'knight', 'mage', 'beastmaster'][k % 5], base.x + b.rng.float(-72, 72), base.y + b.rng.float(-58, 58));
       });
     },
   },
@@ -115,7 +119,7 @@ export const MAPS: Record<string, MapDef> = {
       regulars(b).forEach((f) => {
         const base = pos[b.factionIndex(f.id) % pos.length];
         for (let k = 0; k < 28; k++)
-          b.spawnUnit(f.id, ['assassin', 'engineer', 'swordsman', 'crossbow', 'priest'][k % 5], base.x + b.rng.float(-55, 55), base.y + b.rng.float(-55, 55));
+          b.spawnUnit(f.id, ['assassin', 'engineer', 'swordsman', 'crossbow', 'priest'][k % 5], base.x + b.rng.float(-78, 78), base.y + b.rng.float(-78, 78));
       });
     },
   },
@@ -130,7 +134,7 @@ export const MAPS: Record<string, MapDef> = {
       regulars(b).forEach((f) => {
         const base = pos[b.factionIndex(f.id) % pos.length];
         for (let k = 0; k < 24; k++)
-          b.spawnUnit(f.id, ['swordsman', 'archer', 'knight', 'colossus'][k % 4], base.x + b.rng.float(-50, 50), base.y + b.rng.float(-50, 50));
+          b.spawnUnit(f.id, ['swordsman', 'archer', 'knight', 'colossus'][k % 4], base.x + b.rng.float(-72, 72), base.y + b.rng.float(-72, 72));
       });
     },
   },
@@ -145,7 +149,7 @@ export const MAPS: Record<string, MapDef> = {
       regulars(b).forEach((f) => {
         const base = pos[b.factionIndex(f.id) % pos.length];
         for (let k = 0; k < 22; k++)
-          b.spawnUnit(f.id, ['dragonKnight', 'archer', 'mage', 'specter'][k % 4], base.x + b.rng.float(-35, 35), base.y + b.rng.float(-35, 35));
+          b.spawnUnit(f.id, ['dragonKnight', 'archer', 'mage', 'specter'][k % 4], base.x + b.rng.float(-52, 52), base.y + b.rng.float(-52, 52));
       });
     },
   },
@@ -159,7 +163,7 @@ export const MAPS: Record<string, MapDef> = {
       regulars(b).forEach((f) => {
         const base = pos[b.factionIndex(f.id) % pos.length];
         for (let k = 0; k < 26; k++)
-          b.spawnUnit(f.id, ['assassin', 'swordsman', 'priest', 'beastmaster'][k % 4], base.x + b.rng.float(-45, 45), base.y + b.rng.float(-45, 45));
+          b.spawnUnit(f.id, ['assassin', 'swordsman', 'priest', 'beastmaster'][k % 4], base.x + base.x + Math.cos(k * 2.39996323) * (14 + k * 3.2), base.y + Math.sin(k * 2.39996323) * (12 + k * 2.6));
       });
     },
   },
@@ -176,7 +180,7 @@ export const MAPS: Record<string, MapDef> = {
       if (!reg.length) return;
       const defender = reg[0], attackers = reg.slice(1);
       for (let i = 0; i < 18; i++)
-        b.spawnUnit(defender.id, ['swordsman', 'archer', 'priest', 'colossus'][i % 4], b.WORLD_W / 2 + b.rng.float(-35, 35), b.WORLD_H / 2 + b.rng.float(-35, 35));
+        b.spawnUnit(defender.id, ['swordsman', 'archer', 'priest', 'colossus'][i % 4], b.WORLD_W / 2 + b.rng.float(-52, 52), b.WORLD_H / 2 + b.rng.float(-52, 52));
       attackers.forEach((f, idx) => {
         for (let i = 0; i < 26; i++) {
           const angle = (idx * Math.PI * 2) / attackers.length + (i / 26) * Math.PI * 2;

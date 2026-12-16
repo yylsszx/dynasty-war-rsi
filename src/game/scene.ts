@@ -3,7 +3,6 @@ import type { Battle } from '@/sim/battle';
 import { EventSink, type SimEvent } from '@/sim/events';
 import { buildAtlas, type AtlasFull } from '@/game/textures';
 import { ViewPools } from '@/game/views';
-import { SpriteLib } from '@/game/sprites';
 import { FxLayer } from '@/game/fx';
 import { TerrainLayer, TerritoryLayer, RallyLayer, Minimap } from '@/game/layers';
 import { IntentOverlay } from '@/game/intent';
@@ -33,7 +32,6 @@ export class BattleScene extends Phaser.Scene {
   host!: SceneHost;
   atlas!: AtlasFull;
   views!: ViewPools;
-  spriteLib: SpriteLib | null = null;
   fx!: FxLayer;
   terrainL!: TerrainLayer;
   territoryL!: TerritoryLayer;
@@ -80,14 +78,6 @@ export class BattleScene extends Phaser.Scene {
     this.views = new ViewPools(this, this.atlas, this.unitLayer, this.fxLayer);
     this.fx = new FxLayer(this, this.atlas, this.fxLayer);
     this.intent = new IntentOverlay(this, this.fxLayer);
-
-    // Open Duelyst 精灵库（CC0）异步加载，失败静默回退程序化渲染
-    SpriteLib.load(this).then((lib) => {
-      if (lib) {
-        this.spriteLib = lib;
-        this.views.attachSpriteLib(lib);
-      }
-    });
 
     const cam = this.cameras.main;
     cam.setBounds(VIEW_BOUNDS.x, VIEW_BOUNDS.y, VIEW_BOUNDS.w, VIEW_BOUNDS.h);

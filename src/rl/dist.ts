@@ -7,17 +7,20 @@ export function maskedSoftmaxInto(
   logits: Float32Array, off: number, size: number,
   mask: Uint8Array | null, maskOff: number,
   out: Float32Array, outOff: number,
+  temp = 1,
 ) {
+  // 温度 τ：logits×(1/τ)。τ<1 收敛（更确定），τ>1 发散（更平均）。τ≤0 视作 1。
+  const invT = temp > 0 ? 1 / temp : 1;
   let maxv = -Infinity;
   for (let i = 0; i < size; i++) {
     const m = mask ? mask[maskOff + i]! : 1;
-    const v = m === 1 ? logits[off + i]! : NEG;
+    const v = m === 1 ? logits[off + i]! * invT : NEG;
     if (v > maxv) maxv = v;
   }
   let z = 0;
   for (let i = 0; i < size; i++) {
     const m = mask ? mask[maskOff + i]! : 1;
-    const v = m === 1 ? logits[off + i]! : NEG;
+    const v = m === 1 ? logits[off + i]! * invT : NEG;
     const e = Math.exp(v - maxv);
     const p = m === 1 ? e : 0;
     out[outOff + i] = p;

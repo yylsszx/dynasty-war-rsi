@@ -71,9 +71,9 @@ describe('Battle 决定论与忠实性', () => {
     expect(stateHash(b1)).not.toBe(stateHash(b2));
   });
 
-  it('对垒图初始兵力 = 2 常规阵营 × 30', () => {
+  it('对垒图初始兵力 = 2 常规阵营 × 28（4×7 阵列，v2.0 令牌间距加宽）', () => {
     const b = makeBattle(5, 'confrontation', {}, false);
-    expect(b.units.length).toBe(60);
+    expect(b.units.length).toBe(56);
     expect(b.units.every((u) => !['nature', 'abyss', 'magma', 'void', 'player'].includes(u.factionId))).toBe(true);
   });
 
@@ -682,6 +682,7 @@ describe('丝滑行动·速度惯性 + 极速决策（v1.4 回归）', () => {
     // 击杀红方当前目标（另一名蓝方存活，战局继续）
     victim.hp = 0;
     victim.processDeath(b, null);
+    b.projectiles.clear(); // 隔离变量：清掉暖场流矢，避免同拍受击闪断混入本用例断言
     const timerBefore = red.decisionTimer;
     b.step(); // tickAction 检测到目标阵亡 → 置闪断标志
     expect(red._decisionFlash).toBe(true);

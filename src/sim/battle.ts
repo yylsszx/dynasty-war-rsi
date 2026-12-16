@@ -21,6 +21,8 @@ import { Commander } from '@/sim/commander';
 import { Diplomacy } from '@/sim/diplomacy';
 import { RewardLedger, type RewardStyle } from '@/sim/ledger';
 import { tickAction } from '@/sim/actionexec';
+import { SquadBook } from '@/sim/squads';
+import { assess } from '@/sim/staff';
 
 export interface MacroDecision { stance: number; rally: number; repro: number; tech: number }
 
@@ -47,6 +49,8 @@ export interface BattleOpts {
   rewardStyle?: RewardStyle;
   /** 自定义地图（地图工坊产物）：提供时优先于 mapId 应用 */
   customMap?: CustomMapData;
+  /** 战场时限（tick，默认 ENGINE.battleTimeoutTicks）：战役层可用更短时限 */
+  maxTicks?: number;
 }
 
 const SECTOR_W = WORLD_W / 3;
@@ -60,6 +64,7 @@ export class Battle {
   hooks: AgentHooks;
   maxUnits: number;
   mapId: string;
+  maxTicks: number;
 
   factions: FactionState[] = [];
   commanders = new Map<string, Commander>();
@@ -70,6 +75,8 @@ export class Battle {
   units: SimUnit[] = [];
   buildings: SimBuilding[] = [];
   projectiles = new ProjectilePool();
+  /** 部曲编制（军队整体大脑的空间骨架：集火/锚位/协同） */
+  squads = new SquadBook();
 
   readonly WORLD_W = WORLD_W;
   readonly WORLD_H = WORLD_H;
@@ -99,6 +106,7 @@ export class Battle {
     this.hooks = opts.hooks ?? {};
     this.maxUnits = opts.maxUnits ?? CONFIG.maxUnits;
     this.mapId = opts.mapId in MAPS ? opts.mapId : 'random';
+    this.maxTicks = opts.maxTicks ?? ENGINE.battleTimeoutTicks;
     this.ledger = new RewardLedger(opts.rewardStyle ?? 'aggressive');
 
     for (const seed of opts.factionSeeds) this.factions.push(new FactionState(seed));
@@ -165,10 +173,14 @@ export class Battle {
   }
 
   getStartPositions(): { x: number; y: number }[] {
+    // 只为"会出生兵力的常规阵营"分席（四野/玩家不占座）——
+    // 否则红蓝在七分圆上相邻 ~51°，开局即贴脸（v2.0 修复：两军对峙感 + 观战节奏）。
+    const seated = this.factions.filter((f) => !f.wild && !f.player);
+    const ring = seated.length > 0 ? seated : this.factions;
     const out: { x: number; y: number }[] = [];
-    const total = this.factions.length;
+    const total = ring.length;
     const step = (Math.PI * 2) / total;
-    const radius = Math.min(WORLD_W, WORLD_H) * 0.32;
+    const radius = Math.min(WORLD_W, WORLD_H) * (total <= 2 ? 0.26 : 0.32);
     for (let i = 0; i < total; i++) {
       const a = step * i - Math.PI / 2;
       out.push({
@@ -231,7 +243,7 @@ export class Battle {
         this.spatial.collectUnits(fx, fy, 34, list);
         let hit = false;
         for (const o of list) {
-          if (Math.hypot(o.x - fx, o.y - fy) < (7 + o.size) * 0.9) { hit = true; break; }
+          if (Math.hypot(o.x - fx, o.y - fy) < (10 + o.size)) { hit = true; break; }
         }
         if (!hit) break;
         const a = (seed + k * 11) * 2.39996323;
@@ -394,7 +406,8 @@ export class Battle {
         if (u._decisionFlash) { u.decisionTimer = 0; u._decisionFlash = false; }
         if (u.decisionTimer <= 0) {
           this.resolveDecision(u);
-          u.decisionTimer = ENGINE.decisionInterval;
+          // 交战加速决策：目标在手 → 0.2s 一拍（v2.0 极速反应）
+          u.decisionTimer = u.target && u.target.hp > 0 ? ENGINE.decisionCombat : ENGINE.decisionInterval;
         }
         tickAction(this, u);
       }
@@ -464,6 +477,10 @@ export class Battle {
     const fid = f.id;
     const cmd = this.commanders.get(fid);
     const my = this.unitsOf(fid);
+    // 军团方略评估（幕僚态势：attack/hold/defend）+ 部曲编制重建（军队整体大脑）
+    f.doctrine = assess(this, f).doctrine;
+    this.squads.refreshFaction(this, f);
+    this.squads.syncAnchors(this);
     if (!cmd || my.length === 0) return;
 
     // 自然选择事务：精英标记 + 淘汰
@@ -604,7 +621,7 @@ export class Battle {
   private checkTermination() {
     if (this.finished) return;
     const alive = this.aliveRegularIds();
-    const timeout = this.tickIndex >= ENGINE.battleTimeoutTicks;
+    const timeout = this.tickIndex >= this.maxTicks;
     const annihilated = alive.length <= 1 && alive.length < this._startRegulars;
     if (!annihilated && !timeout) return;
     let winner: string | null = alive[0] ?? null;

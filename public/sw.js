@@ -1,5 +1,5 @@
 /* 离线缓存：导航请求网络优先（保证拿到最新构建），静态资源缓存优先 */
-const CACHE = 'dwr-v1';
+const CACHE = 'dwr-v2';
 const CORE = ['./', './manifest.webmanifest', './favicon.svg', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

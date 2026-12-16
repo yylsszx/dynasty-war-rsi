@@ -59,6 +59,7 @@ export const ENGINE = {
   tps: 60,                                     // 模拟 ticks/s
   dt: 1 / 60,
   decisionInterval: 18,                        // 单兵决策间隔（0.3s，v1.4 提速：反应更敏捷）
+  decisionCombat: 12,                          // 交战中的决策间隔（0.2s，v2.0：接敌后反应更快）
   macroInterval: 300,                          // 统帅决策间隔（5s）
   battleTimeoutTicks: 7200,                    // 120s 超时
   spatialCellSize: 200,

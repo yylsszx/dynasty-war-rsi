@@ -30,7 +30,7 @@ export class TerrainLayer {
     this.grid.setDepth(-99);
     layer.add(this.grid);
     const cs = CONFIG.worldCellSize;
-    this.grid.lineStyle(0.6, 0xc8a96e, 0.045);
+    this.grid.lineStyle(0.6, 0x5a4c36, 0.1);
     for (let c = 0; c <= CONFIG.gridCols; c++) {
       this.grid.beginPath();
       this.grid.moveTo(c * cs, 0);
@@ -47,9 +47,9 @@ export class TerrainLayer {
     this.border = scene.add.graphics();
     this.border.setDepth(-98);
     layer.add(this.border);
-    this.border.lineStyle(2, 0xc8a96e, 0.22);
+    this.border.lineStyle(2.4, 0x50442f, 0.4);
     this.border.strokeRect(0, 0, CONFIG.gridCols * cs, CONFIG.gridRows * cs);
-    this.border.lineStyle(1, 0xc8a96e, 0.1);
+    this.border.lineStyle(1, 0x50442f, 0.18);
     this.border.strokeRect(-6, -6, CONFIG.gridCols * cs + 12, CONFIG.gridRows * cs + 12);
   }
 
@@ -203,7 +203,8 @@ export class Minimap {
     const ctx = this.ctx;
     const W = this.canvas.width, H = this.canvas.height;
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#0c1420';
+    // 纸面底
+    ctx.fillStyle = '#e7dcc0';
     ctx.fillRect(0, 0, W, H);
     const sx = W / b.WORLD_W, sy = H / b.WORLD_H;
     // 地形微缩
@@ -211,7 +212,7 @@ export class Minimap {
       for (let c = 0; c < CONFIG.gridCols; c += 1) {
         const tid = b.terrain.get(r, c);
         if (tid !== 'plain') {
-          ctx.fillStyle = { forest: '#152619', hill: '#242213', river: '#10222e', building: '#1f2228', swamp: '#1a1910' }[tid] ?? '#12202c';
+          ctx.fillStyle = { forest: '#c9d2bd', hill: '#d8cdb0', river: '#c2d0d8', building: '#cfc9bc', swamp: '#c8cbb4' }[tid] ?? '#e0d5b8';
           ctx.fillRect(c * CONFIG.worldCellSize * sx, r * CONFIG.worldCellSize * sy, CONFIG.worldCellSize * sx, CONFIG.worldCellSize * sy);
         }
       }
@@ -225,18 +226,20 @@ export class Minimap {
         ctx.fillRect(c * CONFIG.worldCellSize * sx, r * CONFIG.worldCellSize * sy, CONFIG.worldCellSize * sx, CONFIG.worldCellSize * sy);
       }
     }
-    // 单位
+    // 单位（墨点）
     for (const u of b.units) {
-      ctx.fillStyle = u.factionId === 'player' ? '#ffd700' : b.factionState(u.factionId).color;
+      ctx.fillStyle = u.factionId === 'player' ? '#a8842e' : b.factionState(u.factionId).color;
       const s = Math.max(1.5, u.size * 0.16);
-      ctx.fillRect(u.x * sx - s / 2, u.y * sy - s / 2, s, s);
+      ctx.beginPath();
+      ctx.arc(u.x * sx, u.y * sy, s, 0, Math.PI * 2);
+      ctx.fill();
     }
     for (const bl of b.buildings) {
-      ctx.fillStyle = '#e8e0c8';
+      ctx.fillStyle = '#5a4c36';
       ctx.fillRect(bl.x * sx - 2, bl.y * sy - 2, 4, 4);
     }
-    // 视口
-    ctx.strokeStyle = 'rgba(200,169,110,0.9)';
+    // 视口（墨框）
+    ctx.strokeStyle = 'rgba(80,68,47,0.9)';
     ctx.lineWidth = 1;
     ctx.strokeRect(this.vp.x * W, this.vp.y * H, this.vp.w * W, this.vp.h * H);
   }

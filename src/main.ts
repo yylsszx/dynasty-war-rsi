@@ -10,6 +10,7 @@ import { initCodex } from '@/ui/codex';
 import { initSettings } from '@/ui/settings';
 import { initEditor } from '@/ui/editor';
 import { initBriefing } from '@/ui/briefing';
+import { initCampaign } from '@/ui/campaign';
 
 async function boot() {
   const loadingText = document.getElementById('loading-text')!;
@@ -35,6 +36,7 @@ async function boot() {
   initSettings(app);
   initEditor(app);
   const briefing = initBriefing(app);
+  const campaign = initCampaign(app);
 
   // 主菜单
   document.getElementById('menu-battle')!.addEventListener('click', () => {
@@ -45,7 +47,11 @@ async function boot() {
   document.getElementById('menu-editor')!.addEventListener('click', () => showScreen('editor'));
   document.getElementById('menu-codex')!.addEventListener('click', () => showScreen('codex'));
   document.getElementById('menu-settings')!.addEventListener('click', () => showScreen('settings'));
-  document.getElementById('app-version')!.textContent = 'v1.5.0 · 像素军团 · 触控丝滑 · 战争简报';
+  document.getElementById('menu-campaign')!.addEventListener('click', () => {
+    showScreen('campaign');
+    campaign.onShow();
+  });
+  document.getElementById('app-version')!.textContent = 'v2.0.0 · 水墨舆图 · 幕僚混合智能 · 天下大势';
 
   app.ui.onBrainInfo();
 
@@ -62,6 +68,9 @@ async function boot() {
       inspector.tick(dt);
       briefing.tick(dt);
       app.mechFrameTick(dt / 1000);
+    }
+    if (!document.getElementById('screen-campaign')!.classList.contains('hidden')) {
+      campaign.tick(dt);
     }
     requestAnimationFrame(uiLoop);
   }

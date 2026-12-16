@@ -38,6 +38,25 @@ export function tickAction(b: Battle, u: SimUnit) {
   if (u.target && !tgt) u._decisionFlash = true;
   u.target = tgt;
 
+  // —— 部曲协同（v2.0 军队整体大脑）：集火焦点 + 阵位锚点 ——
+  const squad = b.squads.squadOf(u);
+  const focus = squad?.focus ?? null;
+  const focusAlive = !!focus && focus.hp > 0 && focus.factionId !== u.factionId;
+  const focusDist = focusAlive ? Math.hypot(focus!.x - u.x, focus!.y - u.y) : Infinity;
+  const adoptFocus = (): UnitTarget => {
+    // 焦点采纳条件：在视野内，且不比当前目标远太多（集火但不盲追）
+    if (!focusAlive || focusDist > u.vision * 1.15) return null;
+    if (tgt && tgt.hp > 0) {
+      const d = Math.hypot(tgt.x - u.x, tgt.y - u.y);
+      if (focusDist > d * 1.35) return null;
+    }
+    u.target = focus as SimUnit;
+    return u.target;
+  };
+  const anchor = squad?.leader && squad.leader.hp > 0
+    ? { x: squad.leader.x, y: squad.leader.y }
+    : squad?.anchor ?? null;
+
   /** 朝 (x,y) 以 speed 追加期望速度（考虑混乱反向） */
   const seek = (x: number, y: number, speed: number) => {
     const a = Math.atan2(y - u.y, x - u.x);
@@ -73,10 +92,14 @@ export function tickAction(b: Battle, u: SimUnit) {
 
   switch (action) {
     case 0: case 1: case 2: {
-      // 突进类：0 最近 / 1 最弱 / 2 高值
+      // 突进类：0 最近 / 1 最弱 / 2 高值（幕僚候选多数落在 0 —— 部曲焦点优先采纳）
       if (!tgt) {
-        tgt = action === 0 ? nearestEnemy(b, u) : action === 1 ? weakestEnemy(b, u) : valueTarget(b, u);
+        tgt = action === 0 ? (adoptFocus() ?? nearestEnemy(b, u)) : action === 1 ? weakestEnemy(b, u) : valueTarget(b, u);
         u.target = tgt;
+      } else if (action === 0 && focusAlive && tgt !== focus) {
+        // 已有目标：焦点更近且值得集火 → 采纳（部曲齐射）
+        const d = Math.hypot(tgt.x - u.x, tgt.y - u.y);
+        if (focusDist <= d * 1.2) { tgt = adoptFocus() ?? tgt; }
       }
       if (tgt) {
         const d = Math.hypot(tgt.x - u.x, tgt.y - u.y);
@@ -94,7 +117,7 @@ export function tickAction(b: Battle, u: SimUnit) {
       break;
     }
     case 3: {
-      // 阵守：射程内才打；没目标时向己方建筑靠拢
+      // 阵守：射程内才打；没目标时向己方建筑靠拢；远离部曲锚点时向锚点归队（营阵凝聚）
       if (tgt) {
         const d = Math.hypot(tgt.x - u.x, tgt.y - u.y);
         if (d <= u.range) attackTarget = tgt;
@@ -102,9 +125,14 @@ export function tickAction(b: Battle, u: SimUnit) {
           const nb = nearestOwnBuilding(b, u.factionId, u.x, u.y);
           if (nb && Math.hypot(nb.x - u.x, nb.y - u.y) > 30) seek(nb.x, nb.y, spdAbs * 0.6);
         }
+      } else if (focusAlive && focusDist <= u.range) {
+        // 无个体目标但部曲焦点在射程内 → 随队集火
+        u.target = focus as SimUnit;
+        attackTarget = u.target;
       } else {
         const nb = nearestOwnBuilding(b, u.factionId, u.x, u.y);
         if (nb && Math.hypot(nb.x - u.x, nb.y - u.y) > 30) seek(nb.x, nb.y, spdAbs * 0.6);
+        else if (anchor && Math.hypot(anchor.x - u.x, anchor.y - u.y) > 85) seek(anchor.x, anchor.y, spdAbs * 0.45);
       }
       break;
     }
@@ -191,7 +219,8 @@ export function tickAction(b: Battle, u: SimUnit) {
       break;
     }
     case 10:
-      // 按兵不动
+      // 按兵不动（远离锚点时缓慢归队，保持营阵而不散沙）
+      if (anchor && Math.hypot(anchor.x - u.x, anchor.y - u.y) > 90) seek(anchor.x, anchor.y, spdAbs * 0.4);
       wantAttack = false;
       break;
     case 11: {

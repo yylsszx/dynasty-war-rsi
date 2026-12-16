@@ -47,8 +47,19 @@ export class Projectile {
     this.color = opts.color ?? '#ffffff';
     this.target = opts.target ?? null;
     this.speed = this.kind === 'magic' ? 5 : this.kind === 'lob' ? 4 : this.kind === 'heal' ? 6 : this.kind === 'bullet' ? 13 : 7;
-    const tx = opts.target ? opts.target.x : opts.dest!.x;
-    const ty = opts.target ? opts.target.y : opts.dest!.y;
+    const tgtObj = opts.target;
+    const tx0 = tgtObj ? tgtObj.x : opts.dest!.x;
+    const ty0 = tgtObj ? tgtObj.y : opts.dest!.y;
+    // —— 预判提前量（v2.0）：按弹速飞行时间预测目标位置 ——
+    //   lob（落点锁定）：满量预判（否则永远砸空地）；追踪弹：半量预判（起始弹道更顺，追踪兜底）
+    let tx = tx0, ty = ty0;
+    if (tgtObj && tgtObj._kind === 'unit') {
+      const tv = tgtObj as SimUnit;
+      const d0 = Math.max(1, Math.sqrt(dist2(this.x, this.y, tx0, ty0)));
+      const lead = (d0 / this.speed) * (this.kind === 'lob' ? 0.9 : 0.4);
+      tx = tx0 + tv.vx * lead;
+      ty = ty0 + tv.vy * lead;
+    }
     this.destX = tx; this.destY = ty;
     const d = Math.max(1, Math.sqrt(dist2(this.x, this.y, tx, ty)));
     this.vx = ((tx - this.x) / d) * this.speed;

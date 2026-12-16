@@ -6,6 +6,7 @@ import { FactionState } from '@/sim/faction';
 import { Commander } from '@/sim/commander';
 import { BriefingTracker, type Briefing } from '@/sim/briefing';
 import { Brain, type RecorderHooks } from '@/rl/brain';
+import { HybridHooks } from '@/rl/hybrid';
 import { Trainer } from '@/rl/trainer';
 import { serializeNet, rebuildNet, normFrom, type BrainFile } from '@/rl/serialize';
 import { MICRO_OBS_DIM } from '@/rl/obs-micro';
@@ -138,7 +139,7 @@ export class App {
       width: '100%' as unknown as number,
       height: '100%' as unknown as number,
       scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.NO_CENTER },
-      backgroundColor: '#0a0f14',
+      backgroundColor: '#d9cca8',
       scene: [BattleScene],
       fps: { target: 60 },
       render: { antialias: true },
@@ -232,8 +233,12 @@ export class App {
     });
     this.battle = b;
     this.briefing = new BriefingTracker(1800);
-    const mode = this.settings.onlineLearning ? 'deploy-record' : 'deploy';
-    this.recorder = this.brain.battleHooksFor(b, mode, 900000);
+    // 大脑挂钩：幕僚混合（默认）/纯幕僚/纯网络 —— 在线学习时记录同策略样本
+    const recMode = this.settings.onlineLearning ? 'deploy-record' : 'deploy';
+    this.recorder = new HybridHooks(this.brain, 900000, recMode, this.settings.aiMode);
+    this.recorder.currentBattle = b;
+    b.hooks = this.recorder;
+    b.onUnitDeath = (u) => this.recorder?.onUnitDeath?.(u);
     this.playerMech = null;
     this.battleNo++;
     this.inspectedUid = null;

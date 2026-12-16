@@ -119,3 +119,25 @@ export const EVO_NAMES: Record<EvoDirection, string> = {
 export const REPRO_POOL: string[] = Object.keys(UNIT_TYPES).filter(
   (t) => !['player', 'nature', 'abyss', 'magma', 'void', 'beastPet'].includes(UNIT_TYPES[t].category),
 );
+
+/**
+ * 汉字兵符（v2.0 水墨舆图风）—— 每兵种一枚单字兵符，令牌棋子上的核心标识。
+ * 取名原则：兵种名中最具辨识度的一字，全局唯一。
+ */
+export const UNIT_GLYPHS: Record<string, string> = {
+  swordsman: '剑', pikeman: '枪', heavyInfantry: '重', shieldGuard: '盾', berserker: '狂', legionary: '军',
+  lightCavalry: '轻', heavyCavalry: '铁', musketeerCavalry: '铳', swiftCavalry: '斥', lightningCavalry: '雷', stormCavalry: '风', knight: '骑',
+  archer: '弓', crossbow: '弩', longbow: '长', musketeer: '火', sniper: '狙', barrageArcher: '连',
+  mage: '法', druid: '德', priest: '医', warlock: '术', elementalist: '元', shadowMage: '影',
+  assassin: '刺', dragonKnight: '龙', engineer: '工', beastmaster: '兽', beastPet: '爪', colossus: '巨',
+  specter: '幽', archon: '谕', commander: '帅', paladin: '圣', warBringer: '战',
+  vineSpawner: '蔓', spore: '孢', phantomMoth: '蛾', rootGolem: '根', rootling: '苗',
+  abyssalJelly: '渊', tideCaller: '潮', coralGolem: '珊', deepAngler: '灯', currentRider: '洋',
+  magmaCore: '熔', emberSpawn: '烬', obsidianGuard: '曜', pyroclast: '岩', lavaWorm: '虫',
+  voidEye: '眼', gravityWell: '井', phaseShifter: '相', darkMatter: '暗', starShard: '星',
+  devMech: '甲', miniMech: '机',
+};
+
+export function unitGlyph(type: string): string {
+  return UNIT_GLYPHS[type] ?? UNIT_TYPES[type]?.name?.[0] ?? '兵';
+}

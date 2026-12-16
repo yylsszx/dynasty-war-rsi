@@ -193,7 +193,9 @@ export class Controls {
     const s = this.camS;
     s.viewW = this.scene.scale.width;
     s.viewH = this.scene.scale.height;
-    s.tz = Math.max(s.minZoom, Math.min(s.viewW / VIEW_W, s.viewH / VIEW_H) * 1.18);
+    // 默认取景：按"两军跨度"（≈1150 世界像素）适配 —— 开局两军同屏、令牌可读；
+    // 小地图与捏合手势仍可随时纵览全局。
+    s.tz = Math.max(0.62, Math.min(1.1, s.viewH / 1150));
     s.z = s.tz;
     s.cx = VIEW_W / 2;
     s.cy = VIEW_H / 2;

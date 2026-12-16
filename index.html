@@ -3,24 +3,24 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#0a0f14">
+<meta name="theme-color" content="#e9dfc4">
 <meta name="description" content="王朝战争·纵横捭阖 —— 2D 俯视战场，RSI 自学习神经网络（深度强化学习）驱动全军决策">
 <title>王朝战争·纵横捭阖</title>
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="./manifest.webmanifest">
 <style>
   :root{
-    --bg-deep:#0a0f14; --bg-panel:rgba(12,18,28,.94); --gold:#c8a96e; --gold-dim:rgba(200,169,110,.5);
-    --jade:#5a8a6a; --cinnabar:#b53a3a; --silk:#e8dcc8; --text-sub:#9a9689; --border-subtle:rgba(200,169,110,.18);
+    --bg-deep:#e9dfc4; --bg-panel:rgba(246,240,224,.96); --gold:#8a6a34; --gold-dim:rgba(138,106,52,.5);
+    --jade:#4a7a5e; --cinnabar:#b53a3a; --silk:#38322a; --text-sub:#857a67; --border-subtle:rgba(90,76,54,.24);
     --font-display:"STSong","Songti SC","SimSun","Noto Serif SC","KaiTi",serif;
     --font-ui:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
   }
   *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{height:100%;overflow:hidden;background:var(--bg-deep);color:var(--silk);font-family:var(--font-ui);user-select:none;-webkit-user-select:none}
-  #screen-loading{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(ellipse at center,#141c2b 0%,#0a0f14 100%)}
-  #screen-loading .title{font-family:var(--font-display);font-size:34px;letter-spacing:14px;color:var(--gold);text-shadow:0 2px 24px rgba(0,0,0,.7);text-indent:14px}
+  #screen-loading{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(ellipse at center,#efe6cd 0%,#e2d5b2 100%)}
+  #screen-loading .title{font-family:var(--font-display);font-size:34px;letter-spacing:14px;color:#33302a;text-shadow:0 1px 0 rgba(255,252,240,.8);text-indent:14px;font-weight:700}
   #screen-loading .subtitle{font-family:var(--font-display);font-size:12px;letter-spacing:6px;color:var(--gold-dim);text-indent:6px}
-  #loading-bar{width:min(46vw,320px);height:4px;background:rgba(255,255,255,.07);border-radius:2px;overflow:hidden}
+  #loading-bar{width:min(46vw,320px);height:4px;background:rgba(58,51,42,.12);border-radius:2px;overflow:hidden}
   #loading-bar>div{height:100%;width:0%;background:linear-gradient(90deg,var(--jade),var(--gold));transition:width .3s}
   #loading-text{font-size:11px;color:var(--text-sub);letter-spacing:2px}
 </style>
@@ -36,12 +36,48 @@
     </div>
     <!-- 主菜单 -->
     <section id="screen-menu" class="screen hidden">
-      <div class="menu-backdrop"></div>
+      <div class="menu-backdrop">
+        <svg class="menu-mountains" viewBox="0 0 1200 320" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="mk-far" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#8a8272" stop-opacity="0.34"/>
+              <stop offset="1" stop-color="#8a8272" stop-opacity="0.05"/>
+            </linearGradient>
+            <linearGradient id="mk-mid" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#5c5648" stop-opacity="0.40"/>
+              <stop offset="1" stop-color="#5c5648" stop-opacity="0.04"/>
+            </linearGradient>
+            <linearGradient id="mk-near" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#3a352b" stop-opacity="0.42"/>
+              <stop offset="1" stop-color="#3a352b" stop-opacity="0.02"/>
+            </linearGradient>
+          </defs>
+          <path fill="url(#mk-far)" d="M0,320 L0,208 C60,196 92,150 128,158 C168,166 186,206 228,198 C268,190 292,132 330,140 C372,149 386,190 430,182 C470,175 496,128 540,136 C584,144 606,188 650,180 C692,173 718,120 762,130 C804,139 820,184 864,176 C904,169 930,124 974,134 C1014,143 1032,186 1076,178 C1116,171 1142,150 1200,162 L1200,320 Z"/>
+          <path fill="url(#mk-mid)" d="M0,320 L0,252 C70,240 108,196 158,206 C212,217 236,262 292,252 C348,242 372,186 428,196 C486,207 508,252 566,242 C624,232 652,182 708,192 C766,203 792,252 848,242 C906,231 932,190 988,200 C1046,211 1072,258 1130,248 C1160,243 1178,230 1200,226 L1200,320 Z"/>
+          <path fill="url(#mk-near)" d="M0,320 L0,286 C96,276 148,246 216,256 C288,267 320,300 396,290 C470,281 500,246 574,256 C646,266 680,298 752,289 C822,280 856,250 928,260 C996,270 1030,296 1104,287 C1142,282 1172,272 1200,268 L1200,320 Z"/>
+        </svg>
+        <svg class="menu-sun" viewBox="0 0 120 120" aria-hidden="true">
+          <defs>
+            <radialGradient id="mk-sun" cx="0.5" cy="0.5" r="0.5">
+              <stop offset="0" stop-color="#c8553d" stop-opacity="0.30"/>
+              <stop offset="0.55" stop-color="#c8553d" stop-opacity="0.14"/>
+              <stop offset="0.8" stop-color="#c8553d" stop-opacity="0.05"/>
+              <stop offset="1" stop-color="#c8553d" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <circle cx="60" cy="60" r="58" fill="url(#mk-sun)"/>
+          <circle cx="60" cy="60" r="17" fill="#c8553d" opacity="0.20"/>
+        </svg>
+      </div>
       <div class="menu-box">
-        <h1 class="menu-title">王朝战争</h1>
+        <div class="menu-title-wrap">
+          <h1 class="menu-title">王朝战争</h1>
+          <span class="menu-seal" aria-hidden="true">王<i>朝</i></span>
+        </div>
         <div class="menu-sub">纵横捭阖 · RSI 自学习神经网络版</div>
         <nav class="menu-nav">
           <button id="menu-battle" class="menu-btn primary">出 征</button>
+          <button id="menu-campaign" class="menu-btn">天下大势</button>
           <button id="menu-training" class="menu-btn">训练中心</button>
           <button id="menu-editor" class="menu-btn">地图工坊</button>
           <button id="menu-codex" class="menu-btn">兵法图鉴</button>
@@ -90,6 +126,44 @@
         </div>
       </aside>
       <div id="joystick-layer"></div>
+    </section>
+    <!-- 天下大势 -->
+    <section id="screen-campaign" class="screen hidden">
+      <header class="sub-head">
+        <button id="campaign-back" class="back-btn">‹ 返回</button>
+        <h2>天 下 大 势</h2>
+        <div class="train-chips">
+          <span class="chip"><b id="cp-era">—</b><i>纪元</i></span>
+          <span class="chip"><b id="cp-turn">—</b><i>岁时</i></span>
+          <span class="chip"><b id="cp-wars">0</b><i>战事</i></span>
+        </div>
+      </header>
+      <div class="campaign-layout">
+        <div class="campaign-map-wrap">
+          <canvas id="campaign-map" width="760" height="560"></canvas>
+          <div id="cp-flash" class="cp-flash hidden"></div>
+          <div id="cp-policy" class="cp-policy hidden">
+            <div class="cp-policy-title">春耕已毕，颁本年国策（赤霄）</div>
+            <div class="cp-policy-row">
+              <button data-p="agri"><b>兴农</b><small>岁入 +35%</small></button>
+              <button data-p="drill"><b>练兵</b><small>战力 +25%</small></button>
+              <button data-p="ally"><b>攻心</b><small>胜战可传檄而定</small></button>
+              <button data-p="skip"><b>无为</b><small>不颁国策</small></button>
+            </div>
+          </div>
+          <div class="campaign-controls">
+            <button id="cp-advance" class="menu-btn primary">推进一季</button>
+            <button id="cp-auto" class="menu-btn">自动演算</button>
+            <button id="cp-new" class="menu-btn danger">另启纪元</button>
+          </div>
+        </div>
+        <aside class="campaign-side">
+          <div class="cs-title">群雄割据</div>
+          <div id="cp-kingdoms"></div>
+          <div class="cs-title">编年史</div>
+          <div id="cp-chronicle"></div>
+        </aside>
+      </div>
     </section>
     <!-- 训练中心 -->
     <section id="screen-training" class="screen hidden">
@@ -207,6 +281,13 @@
         </label>
         <label class="field">默认倍速
           <select id="st-speed"><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        </label>
+        <label class="field">AI 决策模式
+          <select id="st-aimode">
+            <option value="hybrid" selected>幕僚混合（默认 · 规则定框架 + 网络精调）</option>
+            <option value="staff">纯幕僚（全规则驱动，最稳）</option>
+            <option value="network">纯网络（全交 RSI，供研究对照）</option>
+          </select>
         </label>
         <div class="settings-about">
           <p>《王朝战争·纵横捭阖》RSI 版 —— 以 Phaser 3 引擎重构原单文件 Demo，全部战术与战略决策由 RSI 自学习神经网络（PPO 深度强化学习）接管。</p>
