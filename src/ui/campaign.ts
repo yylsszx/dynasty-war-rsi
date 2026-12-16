@@ -3,19 +3,28 @@ import { showScreen } from '@/ui/hud';
 import {
   type CampaignState, type SeasonReport, type KingdomState,
   newCampaign, advanceSeason, setPlayerPolicy, serializeCampaign, deserializeCampaign,
-  campaignPower,
+  stageOf, phaseLabel, populationOf, techLabel,
 } from '@/sim/campaign';
 import { PROVINCES, PROVINCE_MAP, SEASON_NAMES, cnYear } from '@/data/campaign';
 
 const SAVE_KEY = 'dwr.campaign.v1';
 
-/** 天下大势 —— 战役沙盘界面（舆图 / 编年史 / 国策 / 自动演算） */
+/**
+ * 天下大势 · 万世引擎界面 —— 舆图 / 文明卡（阶段·国祚·民口·文治·军械）/
+ * 往古文明档案 / 编年史（跨纪元分组）/ 国策 / 无限自动演算。
+ */
+
+/** 已亡/未知属主的兜底样式（防御性，正常演算不可达） */
+const DEAD_OWNER = { alive: false, color: '#777777', colorLight: '#aaaaaa', name: '—', capital: '' } as const;
+
 export function initCampaign(_app: App) {
   const $ = (id: string) => document.getElementById(id)!;
   const canvas = $('campaign-map') as HTMLCanvasElement;
   const ctx = canvas.getContext('2d')!;
   const chronEl = $('cp-chronicle');
   const kingdomsEl = $('cp-kingdoms');
+  const tombsWrapEl = $('cp-tombs-wrap');
+  const tombsEl = $('cp-tombs');
   const policyEl = $('cp-policy');
   const flashEl = $('cp-flash');
 
@@ -96,7 +105,7 @@ export function initCampaign(_app: App) {
     // 州郡
     for (const pd of PROVINCES) {
       const ps = st.provinces.find((p) => p.id === pd.id)!;
-      const owner = st.kingdoms.find((k) => k.id === ps.owner)!;
+      const owner = st.kingdoms.find((k) => k.id === ps.owner) ?? DEAD_OWNER;
       const x = mx(pd.x), y = my(pd.y), w = pd.w * (W - pad * 2), h = pd.h * (H - pad * 2);
       // 领土填充（阵营色洗染）
       ctx.fillStyle = owner.alive ? hexToRgba(owner.color, 0.26) : 'rgba(58,51,42,0.08)';
@@ -133,7 +142,7 @@ export function initCampaign(_app: App) {
       const bw = Math.min(w - 14, 46);
       ctx.fillStyle = 'rgba(58,51,42,0.14)';
       ctx.fillRect(x + (w - bw) / 2, y + h - 9, bw, 3);
-      ctx.fillStyle = hexToRgba(owner.color, 0.9);
+      ctx.fillStyle = owner.alive ? hexToRgba(owner.color, 0.9) : 'rgba(58,51,42,0.3)';
       ctx.fillRect(x + (w - bw) / 2, y + h - 9, (bw * Math.min(1, ps.garrison / cap)), 3);
       // 玩家王朝描金
       if (st.playerFid === ps.owner) {
@@ -151,10 +160,11 @@ export function initCampaign(_app: App) {
     if (lastReport && lastReport.battles.length) {
       const a = 0.55 + Math.sin(pulse * 3.4) * 0.35;
       for (const bt of lastReport.battles) {
-        const atk = state!.kingdoms.find((k) => k.id === bt.atkFid)!;
+        const atk = state!.kingdoms.find((k) => k.id === bt.atkFid) ?? DEAD_OWNER;
+        const atkCap = PROVINCE_MAP[atk.capital];
+        if (!atkCap) continue;
         const tp = PROVINCE_MAP[bt.provId]!;
-        const x0 = mx(PROVINCE_MAP[atk.capital]!.x + PROVINCE_MAP[atk.capital]!.w / 2);
-        const y0 = my(PROVINCE_MAP[atk.capital]!.y + PROVINCE_MAP[atk.capital]!.h / 2);
+        const x0 = mx(atkCap.x + atkCap.w / 2), y0 = my(atkCap.y + atkCap.h / 2);
         const x1 = mx(tp.x + tp.w / 2), y1 = my(tp.y + tp.h / 2);
         ctx.strokeStyle = `rgba(181,58,58,${a})`;
         ctx.lineWidth = 2.2;
@@ -173,16 +183,25 @@ export function initCampaign(_app: App) {
         ctx.lineTo(x1 - Math.cos(ang + 0.42) * 11, y1 - Math.sin(ang + 0.42) * 11);
         ctx.closePath();
         ctx.fill();
-        // 胜负印
-        const won = bt.winnerFid === bt.atkFid;
-        ctx.fillStyle = won ? 'rgba(181,58,58,0.95)' : 'rgba(58,51,42,0.8)';
+        // 胜负印（罢战 = 持）
+        const mark = bt.winnerFid === null ? '持' : bt.winnerFid === bt.atkFid ? '克' : '拒';
+        ctx.fillStyle = bt.winnerFid === bt.atkFid ? 'rgba(181,58,58,0.95)' : 'rgba(58,51,42,0.8)';
         ctx.font = 'bold 11px "Noto Serif SC","SimSun",serif';
         ctx.textAlign = 'center';
-        ctx.fillText(won ? '克' : '拒', (x0 + x1 * 3) / 4, (y0 + y1 * 3) / 4 - 4);
+        ctx.fillText(mark, (x0 + x1 * 3) / 4, (y0 + y1 * 3) / 4 - 4);
       }
     }
 
-    // 终局幕
+    // 一统之世印（万世引擎：治世相位的水印，非终局）
+    if (st.phase === 'unified') {
+      ctx.fillStyle = 'rgba(107,82,38,0.85)';
+      ctx.font = 'bold 14px "Noto Serif SC","Songti SC","SimSun",serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`〔 一统之世 · ${st.era} 〕`, W / 2, 18);
+    }
+
+    // 旧档终局幕（万世引擎下新档永不可达，仅兼容 v2 存档）
     if (st.finished) {
       ctx.fillStyle = 'rgba(236,226,200,0.82)';
       ctx.fillRect(0, H / 2 - 52, W, 104);
@@ -214,6 +233,10 @@ export function initCampaign(_app: App) {
   }
 
   // ————— 侧栏渲染 —————
+  function gaugeCls(stab: number): string {
+    return stab > 55 ? 'g-ok' : stab >= 35 ? 'g-warn' : 'g-bad';
+  }
+
   function renderKingdoms() {
     const st = state!;
     kingdomsEl.innerHTML = '';
@@ -223,24 +246,34 @@ export function initCampaign(_app: App) {
     for (const k of alive as KingdomState[]) {
       const provs = provincesOf(st, k.id);
       const gens = st.generals.filter((g) => g.fid === k.id && g.alive).sort((a, b) => b.renown - a.renown);
+      const stage = stageOf(st, k);
+      const reign = st.year - k.bornYear + 1;
       const card = document.createElement('div');
       card.className = 'ck-card' + (st.playerFid === k.id ? ' me' : '');
       card.innerHTML = `
         <div class="ck-head">
           <span class="ck-dot" style="background:${k.color}"></span>
           <span class="ck-name">${k.name}</span>
+          <span class="ck-stage st-${stage.key}">${stage.label}</span>
           ${st.playerFid === k.id ? '<span class="ck-me-tag">吾国</span>' : ''}
           <span class="ck-provs">${provs.length} 州</span>
         </div>
+        <div class="ck-bar">
+          <i>国祚</i>
+          <div class="gauge"><span class="${gaugeCls(k.stability)}" style="width:${Math.round(k.stability)}%"></span></div>
+          <b>${Math.round(k.stability)}</b>
+          <em>立国${reign === 1 ? '元' : cnYear(reign)}年</em>
+        </div>
         <div class="ck-stats">
+          <span>民口 <b>${populationOf(st, k.id)} 万</b></span>
+          <span>文治 <b>${Math.round(k.culture)}</b></span>
+          <span>军械 <b>${techLabel(k.tech)}</b></span>
           <span>粮草 <b>${Math.round(k.treasury)}</b></span>
-          <span>军力 <b>${campaignPower(st, k.id)}</b></span>
-          <span>国策 <b>${policyName(k.policy)}</b></span>
         </div>
         ${gens.length ? `<div class="ck-gens">将：${gens.slice(0, 3).map((g) => `${g.name}${g.renown > 12 ? '★' : ''}`).join('、')}</div>` : ''}`;
       kingdomsEl.appendChild(card);
     }
-    // 亡国志
+    // 近世亡国（未归档者）
     const dead = st.kingdoms.filter((k) => !k.alive);
     if (dead.length) {
       const d = document.createElement('div');
@@ -250,22 +283,36 @@ export function initCampaign(_app: App) {
     }
   }
 
-  function policyName(p: KingdomState['policy']): string {
-    return p === 'agri' ? '兴农' : p === 'drill' ? '练兵' : p === 'ally' ? '攻心' : '—';
+  function renderTombs() {
+    const st = state!;
+    const has = st.tombstones.length > 0;
+    tombsWrapEl.classList.toggle('hidden', !has);
+    if (!has) return;
+    const frag = document.createDocumentFragment();
+    for (const t of [...st.tombstones].reverse()) {
+      const div = document.createElement('div');
+      div.className = 'ck-tomb';
+      div.innerHTML = `<b>${t.name}</b><span>${t.born === 1 ? '元年' : `${cnYear(t.born)}年`} — ${t.fell === 1 ? '元年' : `${cnYear(t.fell)}年`}</span><span class="tk-peak">极盛${t.peak}州</span>`;
+      frag.appendChild(div);
+    }
+    tombsEl.replaceChildren(frag);
   }
 
   function renderChronicle() {
     const st = state!;
     const frag = document.createDocumentFragment();
-    const entries = [...st.chronicle].reverse().slice(0, 120);
-    let lastYear = -1;
+    const entries = [...st.chronicle].reverse().slice(0, 140);
+    let lastKey = '';
     for (const e of entries) {
-      // 年份分组：新年份插入年号分隔（史书卷次感）
-      if (e.year !== lastYear) {
-        lastYear = e.year;
+      // 纪元+年份分组（跨改元后 eraYear 归一也能正确分卷）
+      const eraName = e.eraName ?? st.era;
+      const eraYear = e.eraYear ?? e.year;
+      const key = `${eraName}·${eraYear}`;
+      if (key !== lastKey) {
+        lastKey = key;
         const yr = document.createElement('div');
         yr.className = 'ce-year';
-        yr.textContent = `〔${st.era}${e.year === 1 ? '元' : cnYear(e.year)}年〕`;
+        yr.textContent = `〔${eraName}${eraYear === 1 ? '元' : cnYear(eraYear)}年〕`;
         frag.appendChild(yr);
       }
       const div = document.createElement('div');
@@ -279,8 +326,11 @@ export function initCampaign(_app: App) {
 
   function renderMeta() {
     const st = state!;
-    $('cp-era').textContent = `${st.era}${st.year === 1 ? '元' : cnYear(st.year)}年`;
+    $('cp-era').textContent = `${st.era}${st.eraYear === 1 ? '元' : cnYear(st.eraYear)}年`;
     $('cp-turn').textContent = SEASON_NAMES[st.season];
+    const phaseEl = $('cp-phase');
+    phaseEl.textContent = phaseLabel(st);
+    phaseEl.classList.toggle('phase-unified', st.phase === 'unified');
     $('cp-wars').textContent = String(st.stats.battles);
     const adv = $('cp-advance') as HTMLButtonElement;
     adv.disabled = st.finished;
@@ -294,15 +344,12 @@ export function initCampaign(_app: App) {
     if (showPolicy && my) {
       policyEl.querySelector<HTMLDivElement>('.cp-policy-title')!.textContent = `春耕已毕，颁本年国策（${my.name}）`;
     }
-    // 终局战报全文
-    if (st.finished && st.endText && !flashEl.textContent) {
-      showFlash(`【天下既定】${st.endText}`);
-    }
   }
 
   function renderAll() {
     drawMap();
     renderKingdoms();
+    renderTombs();
     renderChronicle();
     renderMeta();
   }
@@ -315,16 +362,22 @@ export function initCampaign(_app: App) {
   }
 
   function battleFlash(rep: SeasonReport) {
+    if (rep.flash) {
+      // 纪元大事（统一/崩析/民变）优先速递
+      showFlash(`【天下大势】${rep.flash}`);
+      return;
+    }
     if (!rep.battles.length) return;
     const st = state!;
     const lines = rep.battles.map((bt) => {
-      const atk = st.kingdoms.find((k) => k.id === bt.atkFid)!;
-      const def = st.kingdoms.find((k) => k.id === bt.defFid)!;
+      const atk = st.kingdoms.find((k) => k.id === bt.atkFid);
+      const def = st.kingdoms.find((k) => k.id === bt.defFid);
       const won = bt.winnerFid === bt.atkFid;
-      return `${atk.name}伐${def.name}·${PROVINCE_MAP[bt.provId]!.name} —— ${won ? '城破' : '守住'}（折兵 ${bt.atkDead + bt.defDead}）${bt.heroName ? `· ${bt.heroName}扬威` : ''}`;
+      const drew = bt.winnerFid === null;
+      return `${atk?.name ?? '?'}伐${def?.name ?? '?'}·${PROVINCE_MAP[bt.provId]?.name ?? '?'} —— ${won ? '城破' : drew ? '罢战' : '守住'}（折兵 ${bt.atkDead + bt.defDead}）${bt.heroName ? `· ${bt.heroName}扬威` : ''}`;
     });
     if (rep.fallen.length) {
-      lines.push(`☠ ${rep.fallen.map((f) => st.kingdoms.find((k) => k.id === f)!.name).join('、')}国灭`);
+      lines.push(`☠ ${rep.fallen.map((f) => st.kingdoms.find((k) => k.id === f)?.name ?? f).join('、')}国灭`);
     }
     showFlash(lines.join('　'));
   }
@@ -360,7 +413,6 @@ export function initCampaign(_app: App) {
         const st = state!;
         const my = st.playerFid ? st.kingdoms.find((k) => k.id === st.playerFid) : null;
         if (my) my.policy = 'none'; // 无为也视为已决（本年不再提示）
-        // 用哨兵：直接把 season 推进交给 doAdvance，但 policy 为 none 会被再次提示 → 用临时标记
         doAdvanceSkipPolicy();
         return;
       }
@@ -370,7 +422,7 @@ export function initCampaign(_app: App) {
   function doAdvanceSkipPolicy() {
     const st = state!;
     if (st.finished) return;
-    // 无为：临时设为 agri 再撤回（避免循环提示）—— 直接本地推进
+    // 无为：直接推进（policy 为 none 但已过提示门槛）
     const rep = advanceSeason(st);
     lastReport = rep;
     save();
@@ -388,7 +440,7 @@ export function initCampaign(_app: App) {
     lastReport = null;
     save();
     renderAll();
-    showFlash('新纪元开启：四国并立，逐鹿天下。');
+    showFlash('新纪元开启：七雄并立，万世之局自此而始。');
   });
   $('campaign-back').addEventListener('click', () => {
     auto = false;

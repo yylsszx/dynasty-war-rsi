@@ -51,6 +51,8 @@ export interface BattleOpts {
   customMap?: CustomMapData;
   /** 战场时限（tick，默认 ENGINE.battleTimeoutTicks）：战役层可用更短时限 */
   maxTicks?: number;
+  /** 时限到达后的裁决方式：adjudicate 按占领+军力裁定胜者（遭遇战）；none 两军罢战、不分胜负（战役解算） */
+  timeoutWinner?: 'adjudicate' | 'none';
 }
 
 const SECTOR_W = WORLD_W / 3;
@@ -65,6 +67,7 @@ export class Battle {
   maxUnits: number;
   mapId: string;
   maxTicks: number;
+  timeoutWinner: 'adjudicate' | 'none';
 
   factions: FactionState[] = [];
   commanders = new Map<string, Commander>();
@@ -107,6 +110,7 @@ export class Battle {
     this.maxUnits = opts.maxUnits ?? CONFIG.maxUnits;
     this.mapId = opts.mapId in MAPS ? opts.mapId : 'random';
     this.maxTicks = opts.maxTicks ?? ENGINE.battleTimeoutTicks;
+    this.timeoutWinner = opts.timeoutWinner ?? 'adjudicate';
     this.ledger = new RewardLedger(opts.rewardStyle ?? 'aggressive');
 
     for (const seed of opts.factionSeeds) this.factions.push(new FactionState(seed));
@@ -626,18 +630,27 @@ export class Battle {
     if (!annihilated && !timeout) return;
     let winner: string | null = alive[0] ?? null;
     if (timeout) {
-      let best = -Infinity;
-      for (const fid of alive) {
-        const power = this.unitsOf(fid).reduce((s, u) => s + u.hp + u.stamina, 0);
-        const score = power + this.occupation.share(fid).frac * 5000;
-        if (score > best) { best = score; winner = fid; }
+      if (this.timeoutWinner === 'none') {
+        // 两军罢战：久攻不决，各自收兵 —— 不裁定胜者（战役层无限演算的终止保障）
+        winner = null;
+      } else {
+        let best = -Infinity;
+        for (const fid of alive) {
+          const power = this.unitsOf(fid).reduce((s, u) => s + u.hp + u.stamina, 0);
+          const score = power + this.occupation.share(fid).frac * 5000;
+          if (score > best) { best = score; winner = fid; }
+        }
       }
     }
     if (alive.length === 0) winner = null;
     this.result = { winner, reason: timeout ? 'timeout' : 'annihilation', ticks: this.tickIndex };
     this.finished = true;
     const wname = winner ? this.factionName(winner) : '无（两败俱伤）';
-    this.events.emit({ t: 'log', msg: `战局终了：${wname} 称雄（${timeout ? '裁定' : '歼灭'}）` });
+    const how = timeout ? (this.timeoutWinner === 'none' ? '罢战' : '裁定') : '歼灭';
+    this.events.emit({ t: 'log', msg: `战局终了：${wname} 称雄（${how}）` });
+    if (winner === null && timeout && this.timeoutWinner === 'none') {
+      this.events.emit({ t: 'log', msg: '久攻不决，两军各自收兵。' });
+    }
     this.onEnd?.(this.result);
   }
 

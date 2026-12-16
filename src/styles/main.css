@@ -793,10 +793,41 @@ button { font-family: inherit; cursor: pointer; }
 .ck-name { font-family: var(--font-display); font-size: 13.5px; font-weight: 600; }
 .ck-me-tag { font-size: 8.5px; color: var(--gold); border: 1px solid var(--gold-dim); border-radius: 3px; padding: 1px 4px; }
 .ck-provs { margin-left: auto; font-family: var(--font-display); color: var(--gold-bright); }
+/* 万世引擎：兴衰阶段徽记 */
+.ck-stage {
+  font-family: var(--font-display); font-size: 9px; letter-spacing: 1px;
+  border: 1px solid; border-radius: 3px; padding: 1px 4px; flex-shrink: 0;
+}
+.st-nascent { color: #8a7f6c; border-color: rgba(138,127,108,0.45); }
+.st-rising { color: #3f6e52; border-color: rgba(63,110,82,0.45); }
+.st-zenith { color: #8a6a1e; border-color: rgba(138,106,30,0.55); }
+.st-decline { color: #a06a2e; border-color: rgba(160,106,46,0.45); }
+.st-terminal { color: #a83a2e; border-color: rgba(168,58,46,0.5); }
+/* 国祚条 */
+.ck-bar { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 9.5px; color: var(--text-sub); }
+.ck-bar i { font-style: normal; width: 24px; flex-shrink: 0; }
+.ck-bar .gauge { flex: 1; height: 4px; background: rgba(58,51,42,0.14); border-radius: 2px; overflow: hidden; }
+.ck-bar .gauge span { display: block; height: 100%; border-radius: 2px; }
+.ck-bar b { width: 18px; text-align: right; color: var(--silk); font-weight: normal; font-family: var(--font-display); flex-shrink: 0; }
+.ck-bar em { font-style: normal; font-size: 9px; color: #8a7f6c; flex-shrink: 0; }
+.g-ok { background: #4c8a63; }
+.g-warn { background: #b08a3e; }
+.g-bad { background: #a84a3e; }
 .ck-stats { display: flex; gap: 12px; margin-top: 4px; color: var(--text-sub); font-size: 10px; flex-wrap: wrap; }
 .ck-stats b { color: var(--silk); font-weight: normal; font-family: var(--font-display); }
 .ck-gens { margin-top: 3px; font-size: 10px; color: #6e6557; font-family: var(--font-display); }
 .ck-dead { font-size: 10.5px; color: var(--text-sub); text-align: center; padding: 4px; border: 1px dashed rgba(58,51,42,0.18); border-radius: var(--radius-sm); }
+/* 往古文明档案 */
+#cp-tombs { display: flex; flex-direction: column; gap: 3px; max-height: 108px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+.ck-tomb {
+  display: flex; gap: 6px; align-items: baseline; font-size: 10px;
+  color: #7a7264; font-family: var(--font-display);
+  border-bottom: 1px dotted rgba(122,114,100,0.22); padding: 2px 1px;
+}
+.ck-tomb b { color: #5c5346; font-weight: 600; }
+.ck-tomb .tk-peak { margin-left: auto; color: #8a7f6c; font-size: 9px; }
+/* 天下相位（一统高亮） */
+#cp-phase.phase-unified { color: var(--gold-bright); }
 
 #cp-chronicle {
   flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px;
