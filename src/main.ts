@@ -51,7 +51,7 @@ async function boot() {
     showScreen('campaign');
     campaign.onShow();
   });
-  document.getElementById('app-version')!.textContent = 'v2.0.0 · 水墨舆图 · 幕僚混合智能 · 天下大势';
+  document.getElementById('app-version')!.textContent = 'v3.1.0 · 山河舆图 · 万世文明引擎 · 普通战略形式';
 
   app.ui.onBrainInfo();
 

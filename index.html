@@ -140,7 +140,7 @@
         </div>
       </header>
       <div class="campaign-layout">
-        <div class="campaign-map-wrap">
+        <div class="campaign-map-wrap" id="campaign-map-wrap">
           <canvas id="campaign-map" width="760" height="560"></canvas>
           <div id="cp-flash" class="cp-flash hidden"></div>
           <div id="cp-policy" class="cp-policy hidden">
@@ -152,21 +152,34 @@
               <button data-p="skip"><b>无为</b><small>不颁国策</small></button>
             </div>
           </div>
+          <div id="cp-chronbar" class="cp-chronbar">
+            <span id="cp-chronline">—</span>
+            <button id="cp-chron-toggle" type="button">史册 ▴</button>
+          </div>
+          <div id="cp-drawer" class="cp-drawer hidden">
+            <div class="cp-drawer-head"><b>史册 · 编年与往古</b><button id="cp-drawer-close" type="button">收起 ▴</button></div>
+            <div id="cp-drawer-body">
+              <div id="cp-tombs-wrap" class="hidden">
+                <div class="cs-title">往古文明</div>
+                <div id="cp-tombs"></div>
+              </div>
+              <div class="cs-title">编年史</div>
+              <div id="cp-chronicle"></div>
+            </div>
+          </div>
+          <div id="cp-popover" class="cp-popover hidden">
+            <div class="cp-pop-head"><b id="cp-pop-title"></b><button id="cp-pop-close" type="button">✕</button></div>
+            <div id="cp-pop-body"></div>
+          </div>
+        </div>
+        <aside class="campaign-side">
+          <div class="cs-title">群雄割据</div>
+          <div id="cp-kingdoms" class="cs-scroll"></div>
           <div class="campaign-controls">
             <button id="cp-advance" class="menu-btn primary">推进一季</button>
             <button id="cp-auto" class="menu-btn">自动演算</button>
             <button id="cp-new" class="menu-btn danger">另启纪元</button>
           </div>
-        </div>
-        <aside class="campaign-side">
-          <div class="cs-title">群雄割据</div>
-          <div id="cp-kingdoms"></div>
-          <div id="cp-tombs-wrap" class="hidden">
-            <div class="cs-title">往古文明</div>
-            <div id="cp-tombs"></div>
-          </div>
-          <div class="cs-title">编年史</div>
-          <div id="cp-chronicle"></div>
         </aside>
       </div>
     </section>

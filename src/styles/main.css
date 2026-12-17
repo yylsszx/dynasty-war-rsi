@@ -737,14 +737,16 @@ button { font-family: inherit; cursor: pointer; }
 /* ============ 天下大势（v2.0） ============ */
 #screen-campaign { display: flex; flex-direction: column; background: var(--bg-deep); }
 .campaign-layout { flex: 1; display: flex; gap: 12px; padding: 12px 14px; overflow: hidden; }
-.campaign-map-wrap { flex: 1.55; display: flex; flex-direction: column; gap: 10px; min-width: 0; position: relative; }
+/* 山河舆图：地图为屏幕主体（普通战略形式） */
+.campaign-map-wrap { flex: 2.6; display: flex; flex-direction: column; min-width: 0; position: relative; }
 #campaign-map {
   width: 100%; flex: 1; min-height: 0; object-fit: contain;
   border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
   background: #ece2c8; box-shadow: 0 2px 10px rgba(90,70,40,0.18);
+  cursor: crosshair;
 }
-.campaign-controls { display: flex; gap: 8px; align-items: center; }
-.campaign-controls .menu-btn { padding: 8px 14px; font-size: 14px; letter-spacing: 4px; }
+.campaign-controls { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; margin-top: 8px; border-top: 1px solid var(--border-subtle); }
+.campaign-controls .menu-btn { padding: 9px 10px; font-size: 14px; letter-spacing: 4px; }
 .campaign-controls .menu-btn:disabled { opacity: 0.45; cursor: default; }
 .active-btn { border-color: var(--jade-bright) !important; color: #2f6e4f !important; background: rgba(74,122,94,0.16) !important; }
 
@@ -777,46 +779,112 @@ button { font-family: inherit; cursor: pointer; }
   font-family: var(--font-display); pointer-events: none;
 }
 
-.campaign-side { flex: 1; min-width: 265px; max-width: 340px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+/* 纪事带（地图底部一条，最新纪事单行） */
+.cp-chronbar {
+  position: absolute; left: 10px; right: 10px; bottom: 10px;
+  display: flex; align-items: center; gap: 10px;
+  background: rgba(43,38,30,0.88); border: 1px solid rgba(138,106,52,0.5);
+  border-radius: var(--radius-sm); padding: 6px 12px;
+  font-family: var(--font-display); z-index: 6;
+  box-shadow: 0 4px 14px rgba(40,32,20,0.35);
+}
+#cp-chronline { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--silk); line-height: 1.5; }
+#cp-chronline i { font-style: normal; flex-shrink: 0; width: 15px; text-align: center; }
+#cp-chronline i.cb-war { color: #d97a6a; }
+#cp-chronline i.cb-fall { color: #e08a80; }
+#cp-chronline i.cb-rise { color: #8fc9a8; }
+#cp-chronline i.cb-diplomacy { color: #9ac3e0; }
+#cp-chronline i.cb-flavor { color: #b3a893; }
+#cp-chronline i.cb-end { color: #e5c98a; }
+#cp-chronline span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-chron-toggle {
+  flex-shrink: 0; padding: 4px 12px; font-family: var(--font-display); font-size: 11px; letter-spacing: 3px;
+  color: var(--gold-bright); background: rgba(138,106,52,0.18);
+  border: 1px solid rgba(138,106,52,0.55); border-radius: var(--radius-sm); cursor: pointer;
+  transition: all 0.15s;
+}
+.cp-chron-toggle:hover { background: rgba(138,106,52,0.4); }
+
+/* 史册抽屉（编年史 + 往古，覆于地图下半） */
+.cp-drawer {
+  position: absolute; left: 10px; right: 10px; bottom: 46px; height: 56%;
+  display: flex; flex-direction: column;
+  background: rgba(250,246,232,0.97); border: 1px solid rgba(138,106,52,0.55);
+  border-radius: var(--radius-md); z-index: 7;
+  box-shadow: 0 -6px 24px rgba(40,32,20,0.3);
+}
+.cp-drawer-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 14px; border-bottom: 1px solid rgba(138,106,52,0.3);
+  font-family: var(--font-display); font-size: 13px; letter-spacing: 3px; color: #6b5226;
+}
+.cp-drawer-head button {
+  padding: 3px 10px; font-family: var(--font-display); font-size: 10px; letter-spacing: 2px;
+  color: #8a7f6c; background: transparent; border: 1px solid rgba(138,127,108,0.5);
+  border-radius: var(--radius-sm); cursor: pointer;
+}
+.cp-drawer-head button:hover { color: #6b5226; border-color: rgba(107,82,38,0.7); }
+#cp-drawer-body { flex: 1; overflow-y: auto; padding: 6px 14px 12px; scrollbar-width: thin; }
+
+/* 详情浮层（点击州郡/文明） */
+.cp-popover {
+  position: absolute; width: 246px; z-index: 10;
+  background: rgba(250,246,232,0.98); border: 1px solid rgba(138,106,52,0.6);
+  border-radius: var(--radius-md); box-shadow: 0 10px 30px rgba(40,32,20,0.35);
+  padding: 9px 12px 11px;
+}
+.cp-pop-head {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;
+  padding-bottom: 5px; border-bottom: 1px dashed rgba(138,106,52,0.35);
+  font-family: var(--font-display); font-size: 13px; letter-spacing: 2px; color: #6b5226;
+}
+.cp-pop-head button {
+  padding: 1px 6px; font-size: 10px; color: #8a7f6c; background: transparent;
+  border: 1px solid rgba(138,127,108,0.45); border-radius: var(--radius-sm); cursor: pointer;
+}
+.cp-pop-head button:hover { color: #a83a2e; border-color: rgba(168,58,46,0.5); }
+.pop-line { display: flex; justify-content: space-between; font-size: 11px; padding: 2.5px 0; color: #5c5346; }
+.pop-line i { font-style: normal; color: #8a7f6c; letter-spacing: 2px; }
+.pop-line b { font-family: var(--font-display); font-weight: 600; color: #433c31; }
+.pop-gauge { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 10px; color: #8a7f6c; }
+.pop-gauge span { flex-shrink: 0; letter-spacing: 2px; }
+.pop-gauge .gauge { flex: 1; height: 5px; background: rgba(58,51,42,0.14); border-radius: 3px; overflow: hidden; }
+.pop-gauge .gauge i { display: block; height: 100%; border-radius: 3px; background: #4c8a63; }
+.pop-note { margin-top: 6px; padding-top: 5px; border-top: 1px dotted rgba(138,127,108,0.3); font-size: 10.5px; color: #6e6557; font-family: var(--font-display); line-height: 1.6; }
+
+/* 侧栏：紧凑势力排行 + 竖排控件 */
+.campaign-side { flex: 0 0 250px; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
 .cs-title {
   font-family: var(--font-display); font-size: 12px; color: var(--gold-bright);
   letter-spacing: 4px; padding: 6px 2px 4px; border-bottom: 1px solid var(--border-subtle);
 }
-#cp-kingdoms { display: flex; flex-direction: column; gap: 6px; }
-.ck-card {
-  background: var(--bg-panel-solid); border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm); padding: 7px 10px; font-size: 11px;
+.cs-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--gold-dim) transparent; }
+/* 势力排行行（普通形式：紧凑条，非卡片） */
+.cp-rank-row {
+  display: grid; grid-template-columns: 12px auto auto 1fr; grid-template-rows: auto auto;
+  align-items: center; column-gap: 7px; row-gap: 3px;
+  text-align: left; padding: 6px 9px; border-radius: var(--radius-sm);
+  border: 1px solid transparent; background: transparent; cursor: pointer;
+  font-family: var(--font-display); color: var(--silk); transition: background 0.12s;
 }
-.ck-card.me { border-color: var(--gold); box-shadow: 0 0 0 1px rgba(138,106,52,0.35); }
-.ck-head { display: flex; align-items: center; gap: 7px; }
-.ck-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; box-shadow: 0 0 5px rgba(0,0,0,0.25); }
-.ck-name { font-family: var(--font-display); font-size: 13.5px; font-weight: 600; }
-.ck-me-tag { font-size: 8.5px; color: var(--gold); border: 1px solid var(--gold-dim); border-radius: 3px; padding: 1px 4px; }
-.ck-provs { margin-left: auto; font-family: var(--font-display); color: var(--gold-bright); }
+.cp-rank-row:hover { background: rgba(138,106,52,0.12); }
+.cp-rank-row.me { border-color: rgba(138,106,52,0.5); background: rgba(138,106,52,0.08); }
+.rk-dot { grid-row: 1 / 3; width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 5px rgba(0,0,0,0.3); }
+.rk-name { font-size: 14px; font-weight: 600; letter-spacing: 2px; color: var(--silk); }
+.rk-stage { font-size: 9px; letter-spacing: 1px; border: 1px solid; border-radius: 3px; padding: 1px 4px; justify-self: start; }
+.rk-power { grid-column: 4; justify-self: end; font-size: 10px; color: var(--gold-bright); letter-spacing: 1px; }
+.rk-bar { grid-column: 2 / 5; height: 4px; background: rgba(58,51,42,0.16); border-radius: 2px; overflow: hidden; }
+.rk-bar i { display: block; height: 100%; border-radius: 2px; }
 /* 万世引擎：兴衰阶段徽记 */
-.ck-stage {
-  font-family: var(--font-display); font-size: 9px; letter-spacing: 1px;
-  border: 1px solid; border-radius: 3px; padding: 1px 4px; flex-shrink: 0;
-}
 .st-nascent { color: #8a7f6c; border-color: rgba(138,127,108,0.45); }
 .st-rising { color: #3f6e52; border-color: rgba(63,110,82,0.45); }
 .st-zenith { color: #8a6a1e; border-color: rgba(138,106,30,0.55); }
 .st-decline { color: #a06a2e; border-color: rgba(160,106,46,0.45); }
 .st-terminal { color: #a83a2e; border-color: rgba(168,58,46,0.5); }
-/* 国祚条 */
-.ck-bar { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 9.5px; color: var(--text-sub); }
-.ck-bar i { font-style: normal; width: 24px; flex-shrink: 0; }
-.ck-bar .gauge { flex: 1; height: 4px; background: rgba(58,51,42,0.14); border-radius: 2px; overflow: hidden; }
-.ck-bar .gauge span { display: block; height: 100%; border-radius: 2px; }
-.ck-bar b { width: 18px; text-align: right; color: var(--silk); font-weight: normal; font-family: var(--font-display); flex-shrink: 0; }
-.ck-bar em { font-style: normal; font-size: 9px; color: #8a7f6c; flex-shrink: 0; }
 .g-ok { background: #4c8a63; }
 .g-warn { background: #b08a3e; }
 .g-bad { background: #a84a3e; }
-.ck-stats { display: flex; gap: 12px; margin-top: 4px; color: var(--text-sub); font-size: 10px; flex-wrap: wrap; }
-.ck-stats b { color: var(--silk); font-weight: normal; font-family: var(--font-display); }
-.ck-gens { margin-top: 3px; font-size: 10px; color: #6e6557; font-family: var(--font-display); }
-.ck-dead { font-size: 10.5px; color: var(--text-sub); text-align: center; padding: 4px; border: 1px dashed rgba(58,51,42,0.18); border-radius: var(--radius-sm); }
+.ck-dead { font-size: 10.5px; color: var(--text-sub); text-align: center; padding: 4px; border: 1px dashed rgba(58,51,42,0.18); border-radius: var(--radius-sm); margin-top: 4px; }
 /* 往古文明档案 */
 #cp-tombs { display: flex; flex-direction: column; gap: 3px; max-height: 108px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
 .ck-tomb {
@@ -830,9 +898,8 @@ button { font-family: inherit; cursor: pointer; }
 #cp-phase.phase-unified { color: var(--gold-bright); }
 
 #cp-chronicle {
-  flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px;
-  padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--gold-dim) transparent;
-  background: rgba(58,51,42,0.035); border-radius: var(--radius-sm); padding: 8px;
+  overflow-y: visible; display: flex; flex-direction: column; gap: 3px;
+  padding: 8px 2px;
 }
 .ce-item { display: flex; gap: 6px; font-size: 11px; line-height: 1.6; color: #5c5346; }
 .ce-item i { font-style: normal; flex-shrink: 0; width: 14px; text-align: center; }
@@ -852,6 +919,8 @@ button { font-family: inherit; cursor: pointer; }
 
 @media (max-width: 860px) {
   .campaign-layout { flex-direction: column; overflow-y: auto; }
-  #campaign-map { min-height: 300px; }
-  .campaign-side { max-width: none; min-height: 320px; }
+  #campaign-map { min-height: 320px; }
+  .campaign-side { flex: none; max-width: none; min-height: 300px; }
+  .cp-drawer { height: 62%; bottom: 46px; }
+  .cp-popover { width: min(246px, 84vw); }
 }
